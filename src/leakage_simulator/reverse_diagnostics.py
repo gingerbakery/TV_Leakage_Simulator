@@ -20,7 +20,8 @@ def empty_stages():
         counts=dict(positive=0, source_not_encountered=0, source_emission_zero=0, contribution_zero=0, camera_roi=0),
         termination_counts={reason: 0 for reason in STOP_REASONS}, missing_records=0,
         source_connections=empty_connections(), source_not_encountered_connections=empty_connections(),
-        rejection_details=dict(samples_with_details=0, counts_by_depth={}, examples=[], omitted_examples=0))
+        rejection_details=dict(samples_with_details=0, counts_by_depth={}, counts_by_geometry={},
+            examples=[], omitted_examples=0))
 
 
 def record_stages(summary, items):
@@ -46,6 +47,16 @@ def record_stages(summary, items):
                 counts = diagnostics["counts_by_depth"].setdefault(str(detail["depth"]), {})
                 reason = detail["reason"]
                 counts[reason] = counts.get(reason, 0) + 1
+                geometry_counts = diagnostics["counts_by_geometry"]
+                if detail["outcome"] == "direction_rejected" and "incident_cosine" in detail:
+                    geometry = ("outside_reflection_hemisphere" if
+                        min(detail["incident_cosine"], detail["outgoing_cosine"]) <= 0 else
+                        "inside_reflection_hemisphere")
+                    key = f"{reason}:{geometry}"
+                    geometry_counts[key] = geometry_counts.get(key, 0) + 1
+                elif detail["outcome"] == "occluded" and "blocker_same_face" in detail:
+                    key = "same_face_blocker" if detail["blocker_same_face"] else "other_face_blocker"
+                    geometry_counts[key] = geometry_counts.get(key, 0) + 1
                 if len(diagnostics["examples"]) < 64:
                     diagnostics["examples"].append(dict(detail, sample_index=int(item[0])))
                 else:

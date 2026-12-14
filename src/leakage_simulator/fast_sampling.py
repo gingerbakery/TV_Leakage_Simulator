@@ -146,6 +146,8 @@ def iter_virtual_plane_ray_batches(
     epsilon_mm: float,
     seed: int,
     batch_size: int = 65536,
+    *,
+    aim_stats=None,
 ) -> Iterator[RayBatch]:
     center = np.asarray(emitter.center, dtype=np.float64)
     u_axis = _normalize(np.asarray(emitter.u_axis, dtype=np.float64))
@@ -182,7 +184,7 @@ def iter_virtual_plane_ray_batches(
             remaining -= count
             origins, directions, _ = sample_area_angular_batch(
                 generator, count, emitter.aim, epsilon_mm, sample_sources,
-                two_sided=_is_two_sided(emitter), source_bounds=bounds,
+                two_sided=_is_two_sided(emitter), source_bounds=bounds, stats=aim_stats,
             )
             yield origins, directions
         return
@@ -287,6 +289,8 @@ def iter_face_emitter_ray_batches(
     epsilon_mm: float,
     seed: int,
     batch_size: int = 65536,
+    *,
+    aim_stats=None,
 ) -> Iterator[FaceRayBatch]:
     if emitter.emitter_type != "face":
         raise ValueError("Face ray batching requires a face emitter")
@@ -298,12 +302,17 @@ def iter_face_emitter_ray_batches(
         def sample_sources(count):
             slots = np.searchsorted(geometry.cumulative_weights, generator.random(count), side="left")
             slots = np.minimum(slots, len(geometry.face_indices) - 1)
-            triangles = geometry.triangle_vertices[slots]
             root = np.sqrt(generator.random(count))
             second = generator.random(count)
-            points = ((1.0 - root)[:, None] * triangles[:, 0]
-                      + (root * (1.0 - second))[:, None] * triangles[:, 1]
-                      + (root * second)[:, None] * triangles[:, 2])
+            weight_a, weight_b, weight_c = 1.0 - root, root * (1.0 - second), root * second
+            points = native_cpu_sampling.face_points(
+                geometry.triangle_vertices, slots, weight_a, weight_b, weight_c,
+            )
+            if points is None:
+                triangles = geometry.triangle_vertices[slots]
+                points = (weight_a[:, None] * triangles[:, 0]
+                          + weight_b[:, None] * triangles[:, 1]
+                          + weight_c[:, None] * triangles[:, 2])
             return points, geometry.normals[slots], geometry.face_indices[slots]
 
         vertices = geometry.triangle_vertices.reshape(-1, 3)
@@ -314,7 +323,7 @@ def iter_face_emitter_ray_batches(
             remaining -= count
             yield sample_area_angular_batch(
                 generator, count, emitter.aim, epsilon_mm, sample_sources,
-                two_sided=_is_two_sided(emitter), source_bounds=bounds,
+                two_sided=_is_two_sided(emitter), source_bounds=bounds, stats=aim_stats,
             )
         return
     remaining = emitter.ray_count

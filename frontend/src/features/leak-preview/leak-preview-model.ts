@@ -1631,9 +1631,7 @@ export function createCandidateReceiver(
 ): ReceiverSpec {
   if (candidate.observerEvidence && scene) {
     const evidence = candidate.observerEvidence
-    const target = candidate.representativePath?.at(-2) ?? candidate.aperturePosition ?? (evidence.footprintCenter && candidate.representativePath
-      ? addScaled(evidence.footprintCenter, evidence.direction, dot(subtract(candidate.center, evidence.footprintCenter), evidence.direction))
-      : candidate.representativePath?.at(-2) ?? candidate.center)
+    const target = candidate.representativePath?.at(-2) ?? candidate.center
     const receiver = createViewAngleReceiver(`preview_receiver_${String(index).padStart(3, '0')}`,
       scene, target, { axis: evidence.axis, horizontal_deg: evidence.horizontalDeg,
         vertical_deg: evidence.verticalDeg, range_deg: 0, step_deg: evidence.stepDeg },

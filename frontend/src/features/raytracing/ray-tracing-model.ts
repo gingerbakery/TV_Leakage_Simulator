@@ -1130,9 +1130,11 @@ export function buildRayTraceRequest({
   const hasObserverRoi = roiScopes.some((scope) => scope.active && scope.observerView) || receivers.some((receiver) => receiver.enabled && receiver.view_angles)
   // Local forward detection is bounded by its receiver. Applying the inspection
   // ROI to the trace would also clip the upstream emission surface and sensor.
-  const analysisRoiFaces = focused ? [] : activeRoiFaces(roiScopes, deleted)
+  const detectionBoxes = focused ? [] : activeRoiClipBoxes(roiScopes.filter(scope => scope.detectionOnly))
+  const detectionOnly = detectionBoxes.length > 0
+  const analysisRoiFaces = focused || detectionOnly ? [] : activeRoiFaces(roiScopes, deleted)
   const roiFaces = hasObserverRoi ? [] : analysisRoiFaces
-  const roiClipBoxes = activeRoiClipBoxes(roiScopes)
+  const roiClipBoxes = detectionOnly ? detectionBoxes : activeRoiClipBoxes(roiScopes)
   const {
     auto_convergence: _autoConvergence,
     convergence_target_percent: _convergenceTarget,
@@ -1173,6 +1175,7 @@ export function buildRayTraceRequest({
         ...deletedComponentIds,
       ]),
     ].sort((left, right) => left - right),
+    ...(detectionOnly ? { analysis_roi: { detection_only: true, face_indices: [], clip_boxes: detectionBoxes } } : {}),
     ...(analysisRoiFaces.length > 0 ? { analysis_roi: { face_indices: analysisRoiFaces, clip_boxes: roiClipBoxes } } : {}),
     ...(roiFaces.length > 0 ? { roi_faces: roiFaces } : {}),
     ...(roiFaces.length > 0 && roiClipBoxes.length > 0

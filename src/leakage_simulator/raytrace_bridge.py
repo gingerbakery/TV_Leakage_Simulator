@@ -181,7 +181,7 @@ def build_prepared_trace_geometry(
     if report_timing is not None:
         report_timing("roi_and_face_map", time.perf_counter() - started)
     emission_scope = {}
-    if scope_faces or scope_boxes:
+    if (scope_faces or scope_boxes) and not (analysis_roi or {}).get("detection_only"):
         started = time.perf_counter()
         from .roi_scope import prepare_emission_scope
         emission_scope = prepare_emission_scope(mesh, original_mesh, request_payload.get("emitters", []),
@@ -290,7 +290,7 @@ def build_direct_trace_input(
         observer_probe=request_payload.get("observer_probe"),
         analysis_roi={"contract": "roi_source_detection_v1", "emission_scope": geometry.emission_scope,
                       "detection_boxes": geometry.detection_boxes, "receiver_scope": "orthogonal_projection",
-                      "context_geometry_retained": not geometry.roi_is_active} if geometry.emission_scope else None,
+                      "context_geometry_retained": not geometry.roi_is_active} if geometry.emission_scope or geometry.detection_boxes else None,
     )
 
 

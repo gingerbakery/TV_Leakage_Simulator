@@ -211,7 +211,7 @@ export function RoiSelectionPanel({
     const faceIds = resolveFacesInRoiBox(
       scene, clipBox, [], deletedComponentIds, roiPointTransform,
     )
-    if (!faceIds.length) {
+    if (!faceIds.length && !scope.detectionOnly) {
       setCoordinateEdit({ ...coordinateEdit, error: '입력한 좌표 범위에서 ROI를 찾지 못했습니다.' })
       return
     }
@@ -446,7 +446,7 @@ export function RoiSelectionPanel({
                       />
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-semibold">
-                          {scope.scopeId}
+                          {scope.scopeId}{scope.detectionOnly ? ' · 검출 전용' : null}
                         </span>
                         <span className="mt-0.5 block text-xs text-muted-foreground">
                           {scope.source === 'box' ? scope.view : 'coordinate'}

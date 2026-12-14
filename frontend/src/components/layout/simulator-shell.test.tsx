@@ -130,22 +130,32 @@ describe('SimulatorShell', () => {
     }))
     leakPreviewStore.getState().selectCandidate(saved.candidates[0].id)
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: 'Whole Set Lighting' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Step 03 Preview' }))
     expect(leakPreviewStore.getState().result).toEqual(saved.result)
-    if (diagnostics) fireEvent.click(screen.getByRole('checkbox', { name: '순방향 진단' }))
     fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
     await waitFor(() => expect(workspaceStore.getState().receivers.length).toBeGreaterThan(0))
+    if (diagnostics) {
+      fireEvent.click(screen.getByText('고급 옵션', { selector: 'summary' }))
+      fireEvent.click(screen.getByRole('checkbox', { name: '순방향 원인 진단' }))
+    }
     expect(workspaceStore.getState().rayTraceConfig.receiver_diagnostics).toBe(diagnostics)
     expect(leakPreviewStore.getState().result).toEqual(saved.result)
     expect(leakPreviewStore.getState().sourceComponentIds).toEqual(settings.sourceComponentIds)
     act(() => workspaceStore.getState().actions.setEmitterRayCount(250000))
-    fireEvent.click(screen.getByRole('button', { name: 'Whole Set Lighting' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Step 03 Preview' }))
     expect(leakPreviewStore.getState().result).toEqual(saved.result)
     expect(leakPreviewStore.getState().candidates).toEqual(saved.candidates)
     expect(leakPreviewStore.getState().sourceMode).toBe(sourceMode)
     expect(leakPreviewStore.getState().selectedCandidateId).toBe(saved.candidates[0].id)
     expect(workspaceStore.getState().emitters.some(emitter => emitter.enabled)).toBe(true)
-    expect(screen.getByRole('button', { name: '경로 검증' }).hasAttribute('disabled')).toBe(false)
+    expect(screen.queryByRole('button', { name: '경로 검증' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '광량 비교' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Step 04 Ray Tracing' }))
+    const runOptions = screen.getByText('Run Options').closest('summary')!
+    fireEvent.click(runOptions)
+    const advanced = within(runOptions.parentElement!).getByText('고급 옵션', { selector: 'summary' })
+    fireEvent.click(advanced)
+    expect(within(advanced.parentElement!).getByRole('button', { name: '경로 검증' }).hasAttribute('disabled')).toBe(false)
     expect(screen.getByRole('button', { name: '광량 비교' }).hasAttribute('disabled')).toBe(false)
     const validate = vi.spyOn(apiClient, 'validateObserverReceiver').mockResolvedValue({ simulation_run_started: false,
       geometry_cache_hit: true, runtime_sec: .01, receiver_checks: [{ receiver_id: 'witness', path_valid: true,
@@ -996,9 +1006,8 @@ describe('SimulatorShell', () => {
       screen.getByRole('button', { name: /Step 04 Ray Tracing/ }),
     ).not.toBeNull()
 
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Applied Settings' }),
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'Step 02 Components' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Applied Settings 펼치기' }))
 
     expect(screen.getByText('No assignments')).not.toBeNull()
 
@@ -1061,7 +1070,7 @@ describe('SimulatorShell', () => {
     expect(rayTracingStep.className).not.toContain('-mx-')
     expect(
       view.container.querySelectorAll('[data-workflow-section-help]'),
-    ).toHaveLength(7)
+    ).toHaveLength(5)
     expect(modelImportTitleRow?.contains(modelImportHelp)).toBe(true)
     expect(modelImportHelp.className).toContain('size-4')
     expect(modelImportHelp.querySelector('svg')?.className.baseVal).toContain(

@@ -8,7 +8,7 @@ import { createRayTraceResultFixture } from '@/test/raytrace-fixture'
 import { defaultObserverSettings, createEscapeEnclosureReceivers, detectLeakPreviewCandidates, createLeakPreviewReceivers } from './leak-preview-model'
 import { createSceneFixture } from '@/test/scene-fixture'
 import { createBsdfFixture } from '@/test/bsdf-fixture'
-import { buildRayTraceRequest, createDatumEmitter, LOCAL_FORWARD_EMITTER_ID, LOCAL_FORWARD_RECEIVER_ID } from '@/features/raytracing/ray-tracing-model'
+import { buildRayTraceRequest, createDatumEmitter } from '@/features/raytracing/ray-tracing-model'
 import { apiClient } from '@/api'
 import { createViewAngleReceiver } from '@/features/raytracing/receiver-view'
 import { leakPreviewStore, snapshotLeakPreviewProjectState, snapshotLeakPreviewResult } from './leak-preview-store'
@@ -28,7 +28,7 @@ vi.mock('@/api', async () => {
 })
 afterEach(() => { cleanup(); workspaceStore.getState().actions.resetWorkspace(); leakPreviewStore.getState().clear(); mocks.start.mockReset(); mocks.job = undefined; mocks.queryError = null })
 
-it('prepares a local ROI, receiver and focused emitter from an existing reverse-trace source', () => {
+it('prepares the candidate with existing emitters and removes local forward preparation', () => {
   const scene = createSceneFixture()
   const saved = createSavedLeakPreviewFixture()
   const original = { ...createDatumEmitter('original', [30, 20, -5], [0, 0, 0]),
@@ -51,31 +51,16 @@ it('prepares a local ROI, receiver and focused emitter from an existing reverse-
     leakPreviewStore.getState().selectCandidate(candidate.id)
   })
   const originals = workspaceStore.getState().emitters
-  const prepare = screen.getByRole('button', { name: '국부 순방향 준비' })
+  expect(screen.queryByRole('button', { name: '국부 순방향 준비' })).toBeNull()
+  const prepare = screen.getByRole('button', { name: '정밀해석 준비' })
   fireEvent.click(prepare)
   fireEvent.click(prepare)
   const state = workspaceStore.getState()
-  expect(screen.queryByText(/경로 시작점에 일치하는 광원면이 없습니다/)).toBeNull()
   expect(onOpenPrecision).toHaveBeenCalledTimes(2)
   expect(leakPreviewStore.getState().result).toBe(saved.result)
-  expect(leakPreviewStore.getState().candidates).toEqual([candidate])
   expect(state.roiScopes).toHaveLength(1)
-  expect(state.roiScopes[0].clipBox).toMatchObject({ xMin: 16.5, xMax: 43.5, yMin: 6, yMax: 34, zMin: -15, zMax: 10 })
-  expect(state.emitters.slice(0, 2)).toEqual(originals)
-  expect(state.emitters).toHaveLength(3)
+  expect(state.emitters).toEqual(originals)
   expect(state.receivers).toHaveLength(1)
-  const request = buildRayTraceRequest({ scene, projectName: 'Local', emitters: state.emitters,
-    receivers: state.receivers, materialAssignments: [], transformRules: [], excludedComponentIds: [],
-    deletedComponentIds: [], roiScopes: state.roiScopes, config: state.rayTraceConfig })
-  expect(request.emitters).toHaveLength(1)
-  expect(request.emitters[0]).toMatchObject({ emitter_id: LOCAL_FORWARD_EMITTER_ID, center: [30, 20, -5],
-    width_mm: 6, height_mm: 6, power_mode: original.power_mode, luminance_nit: 812,
-    emission_direction: original.emission_direction, direction_distribution: original.direction_distribution, ray_count: 42_000 })
-  expect(request.emitters[0].aim).toBe(original.aim)
-  expect(request.receivers).toMatchObject([{ receiver_id: LOCAL_FORWARD_RECEIVER_ID, width_mm: 7, height_mm: 8 }])
-  expect(request.analysis_roi).toBeUndefined()
-  expect(request.roi_faces).toBeUndefined()
-  expect(request.config.receiver_diagnostics).toBe(true)
 })
 
 it('shows display filters before the first precision search and preserves their settings for later results', () => {
@@ -128,7 +113,7 @@ it('hides rows without renumbering or deleting raw candidates and keeps reset av
   expect(screen.getAllByRole('article')).toHaveLength(2)
 })
 
-it('keeps Point rows on one line and puts coordinates, exit metadata and grouping inside closed details', () => {
+it('keeps Point rows on one line and puts coordinates and grouping inside closed details', () => {
   const saved = createSavedLeakPreviewFixture()
   const candidate = { ...saved.candidates[0], peakLuminanceNit: .0023, groupedCount: 12,
     apertureId: 'gap', apertureMethod: 'opposed_neighborhood_multiscale', apertureVariationMm: .02,
@@ -142,7 +127,7 @@ it('keeps Point rows on one line and puts coordinates, exit metadata and groupin
   expect(label.classList.contains('whitespace-nowrap')).toBe(true)
   expect(label.classList.contains('truncate')).toBe(true)
   expect(row.querySelector('details')!.open).toBe(false)
-  expect(within(row).getByText(/깊이 변동/).closest('details')).toBe(row.querySelector('details'))
+  expect(within(row).getByText(/Point 위치/).closest('details')).toBe(row.querySelector('details'))
   fireEvent.click(within(row).getByText('상세 정보'))
   expect(row.querySelector('details')!.open).toBe(true)
 })
@@ -180,18 +165,21 @@ it('runs one shared action on the selected point and shows a spinning validation
   let finish!: (value: Awaited<ReturnType<typeof apiClient.validateObserverReceiver>>) => void
   const validate = vi.spyOn(apiClient, 'validateObserverReceiver').mockImplementation(() => new Promise(resolve => { finish = resolve }))
   try {
-    render(<AppProviders><LeakPreviewPanel scene={createSceneFixture()} onOpenPrecision={() => undefined} /></AppProviders>)
+    const diagnosticsTarget = render(<section aria-label="Ray Tracing 고급 옵션" />).container.firstElementChild as HTMLElement
+    const preview = render(<AppProviders><LeakPreviewPanel scene={createSceneFixture()} onOpenPrecision={() => undefined} diagnosticsTarget={diagnosticsTarget} /></AppProviders>)
     act(() => leakPreviewStore.getState().setDetection(saved.result, [], candidates))
+    expect(within(preview.container).queryByRole('button', { name: '경로 검증' })).toBeNull()
+    expect(within(preview.container).queryByRole('button', { name: '광량 비교' })).toBeNull()
     expect(screen.getAllByRole('button', { name: '경로 검증' })).toHaveLength(1)
     expect(within(screen.getByRole('article', { name: 'Point1' })).queryByRole('button', { name: '경로 검증' })).toBeNull()
     act(() => leakPreviewStore.getState().selectCandidate('point-1','viewer'))
     fireEvent.click(screen.getByRole('button', { name: '경로 검증' }))
-    await waitFor(() => expect(screen.getByRole('img', { name: '경로 검증 진행 중' })).toBeTruthy())
+    await waitFor(() => expect(within(diagnosticsTarget).getByRole('img', { name: '경로 검증 진행 중' })).toBeTruthy())
     expect(validate.mock.calls[0][0].receivers[0].observer_reference_path).toEqual(candidates[1].representativePath)
-    expect(screen.getByRole('img', { name: '경로 검증 진행 중' }).classList.contains('animate-spin')).toBe(true)
+    expect(within(diagnosticsTarget).getByRole('img', { name: '경로 검증 진행 중' }).classList.contains('animate-spin')).toBe(true)
     await act(async () => finish({ simulation_run_started: false, geometry_cache_hit: true, runtime_sec: 1,
       receiver_checks: [{ receiver_id: 'x', path_valid: true, diagnosis: 'reference_path_valid', forward_hit_count: null }] }))
-    await waitFor(() => expect(screen.queryByRole('img', { name: '경로 검증 진행 중' })).toBeNull())
+    await waitFor(() => expect(within(diagnosticsTarget).queryByRole('img', { name: '경로 검증 진행 중' })).toBeNull())
     expect(screen.getByText('경로 검증 통과 · 생성될 Receiver 도달')).toBeTruthy()
     expect(screen.getByText('다음: 동일 센서 광량 비교')).toBeTruthy()
     expect(screen.queryByText(/경로 한 개의 유효성이지/)).toBeNull()
@@ -233,7 +221,8 @@ it.each([true, false])('opens path validation details and handles a missing repl
         execution_backend: 'cpu' as const, included_in_flux: false as const, path_reproduced: false,
         first_difference: { segment_index: 1, expected_point: [1,2,3], actual_point: null } } } : {}) }] })
   try {
-    render(<AppProviders><LeakPreviewPanel scene={createSceneFixture()} onOpenPrecision={() => undefined} /></AppProviders>)
+    const diagnosticsTarget = render(<section aria-label="Ray Tracing 고급 옵션" />).container.firstElementChild as HTMLElement
+    render(<AppProviders><LeakPreviewPanel scene={createSceneFixture()} onOpenPrecision={() => undefined} diagnosticsTarget={diagnosticsTarget} /></AppProviders>)
     act(() => leakPreviewStore.getState().setDetection(fixture.result, fixture.points, fixture.candidates))
     fireEvent.click(screen.getByRole('article', { name: 'Point1' }))
     fireEvent.click(screen.getByRole('button', { name: '경로 검증' }))
@@ -500,7 +489,7 @@ it('collapses similar-route groups, selects every member, filters groups and rev
   expect(screen.queryAllByRole('article')).toHaveLength(0)
   fireEvent.click(screen.getByRole('button',{name:'경로 그룹1 · 205 Points'}))
   expect(leakPreviewStore.getState().selectedGroupCandidateIds).toHaveLength(205)
-  expect(screen.getByRole('button',{name:'ROI·Receiver 생성'}).hasAttribute('disabled')).toBe(true)
+  expect(screen.queryByRole('button',{name:'ROI·Receiver 생성'})).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'경로 그룹1 펼치기'}))
   expect(screen.getAllByRole('article')).toHaveLength(100)
   fireEvent.keyDown(screen.getByRole('article',{name:'Point100'}).querySelector('[data-leak-point-select]')!,{key:'ArrowDown'})
@@ -515,7 +504,7 @@ it('collapses similar-route groups, selects every member, filters groups and rev
   expect(leakPreviewStore.getState().candidates).toHaveLength(206)
 })
 
-it.each([true, false])('creates a view-angle receiver preserving the snapshot (confirmed opening: %s)', (confirmedOpening) => {
+it.each([true, false])('prepares ROI and the detected view-angle receiver (confirmed opening: %s)', (confirmedOpening) => {
   const actions = workspaceStore.getState().actions
   actions.addCadCase({ path: 'bsdf-angle.step', displayName: 'BSDF angle' })
   actions.upsertEmitter(createDatumEmitter('emitter_001', [30, 30, 10], [0, 0, 0]))
@@ -563,9 +552,9 @@ it.each([true, false])('creates a view-angle receiver preserving the snapshot (c
   fireEvent.click(screen.getByRole('article', { name: 'Point1' }))
   expect(leakPreviewStore.getState().cameraViewRequest?.candidate ?? null).toBeNull()
   expect(screen.queryByRole('button', { name: '검출 시야각 보기' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: '시야각 Receiver 생성' }))
+  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
   expect(onOpenPrecision).toHaveBeenCalledOnce()
-  expect(workspaceStore.getState().roiScopes).toEqual([])
+  expect(workspaceStore.getState().roiScopes).toHaveLength(1)
   expect(workspaceStore.getState().receivers).toHaveLength(1)
   const receiver = workspaceStore.getState().receivers[0]
   expect(receiver.view_angles).toEqual({ axis: 'neg_z', horizontal_deg: 80, vertical_deg: 20, range_deg: 0, step_deg: .5 })
@@ -588,31 +577,40 @@ it.each([true, false])('creates a view-angle receiver preserving the snapshot (c
       view_angles: { ...receiver.view_angles!, range_deg: 2 },
     })
   })
-  fireEvent.click(screen.getByRole('button', { name: '시야각 Receiver 생성' }))
+  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
   expect(workspaceStore.getState().receivers).toHaveLength(2)
   expect(workspaceStore.getState().receivers.filter((item) => item.enabled).map((item) => item.receiver_id)).toEqual([receiver.receiver_id])
   expect(workspaceStore.getState().receivers.find((item) => item.receiver_id === receiver.receiver_id)).toEqual(receiver)
   expect(workspaceStore.getState().receivers.find((item) => item.receiver_id === competing.receiver_id)).toEqual({ ...competing, enabled: false })
   fireEvent.click(screen.getByRole('checkbox', { name: '경로 유도' }))
   fireEvent.change(screen.getByRole('spinbutton', { name: '경로 유도 비중 (%)' }), { target: { value: '25' } })
-  fireEvent.click(screen.getByRole('button', { name: '시야각 Receiver 생성' }))
+  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
   expect(workspaceStore.getState().receivers.find(item => item.receiver_id === receiver.receiver_id)?.path_guidance_percent).toBe(25)
   fireEvent.click(screen.getByRole('checkbox', { name: '경로 유도' }))
-  fireEvent.click(screen.getByRole('button', { name: '시야각 Receiver 생성' }))
+  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
   expect(workspaceStore.getState().receivers.find(item => item.receiver_id === receiver.receiver_id)?.path_guidance_percent).toBeUndefined()
-  if (!confirmedOpening) {
-    expect(screen.getByRole('button', { name: 'ROI·Receiver 생성' }).hasAttribute('disabled')).toBe(true)
-    expect(workspaceStore.getState().roiScopes).toHaveLength(0)
-    return
-  }
-  fireEvent.click(screen.getByRole('button', { name: 'ROI·Receiver 생성' }))
-  expect(workspaceStore.getState().roiScopes).toHaveLength(1)
-  expect(workspaceStore.getState().receivers).toHaveLength(2)
-  fireEvent.click(screen.getByRole('checkbox', { name: '순방향 진단' }))
+  expect(screen.queryByRole('button', { name: '시야각 Receiver 생성' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'ROI·Receiver 생성' })).toBeNull()
+  expect(screen.queryByRole('checkbox', { name: '순방향 진단' })).toBeNull()
+  act(() => actions.setRayTraceConfig({ ...workspaceStore.getState().rayTraceConfig, receiver_diagnostics: confirmedOpening }))
   fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
   expect(workspaceStore.getState().roiScopes).toHaveLength(1)
-  expect(workspaceStore.getState().rayTraceConfig.receiver_diagnostics).toBe(true)
+  expect(workspaceStore.getState().rayTraceConfig.receiver_diagnostics).toBe(confirmedOpening)
   expect(workspaceStore.getState().receivers.filter(item=>item.enabled)).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: '영역 순방향 검증 준비' }))
+  const prepared = workspaceStore.getState()
+  const enabled = prepared.receivers.filter(item => item.enabled)
+  expect(enabled).toHaveLength(1)
+  expect(enabled[0]).toMatchObject({ receiver_type: 'rectangle', placement_mode: 'datum_plane' })
+  expect(enabled[0].view_angles).toBeUndefined()
+  expect(enabled[0].normal).toEqual(expect.arrayContaining(receiver.normal.map(value => expect.closeTo(value, 6))))
+  expect(prepared.emitters).toEqual(before.emitters)
+  expect(prepared.roiScopes.filter(scope => scope.active)).toMatchObject([{ detectionOnly: true }])
+  const areaRequest = buildRayTraceRequest({ scene, projectName: 'Area', emitters: prepared.emitters,
+    receivers: enabled, materialAssignments: prepared.materialAssignments, bsdfAssets: [asset],
+    transformRules: [], excludedComponentIds: [], deletedComponentIds: [], roiScopes: prepared.roiScopes, config: prepared.rayTraceConfig })
+  expect(areaRequest.analysis_roi).toMatchObject({ detection_only: true, face_indices: [] })
+  expect(areaRequest.roi_faces).toBeUndefined()
   expect(mocks.start).not.toHaveBeenCalled()
 })
 
@@ -812,8 +810,7 @@ it('connects both angle tables to viewer highlights and deletes their candidate 
   fireEvent.click(screen.getByRole('button', { name: '80–90°' }))
   expect(leakPreviewStore.getState().highlight).toEqual({ kind: 'escape', bin: 3 })
   fireEvent.click(screen.getByRole('article', { name: 'Point1' }))
-  fireEvent.click(screen.getAllByRole('button', { name: 'ROI·Receiver 생성' })[0])
-  expect(screen.getAllByRole('button', { name: 'ROI·Receiver 생성' })[0].hasAttribute('disabled')).toBe(true)
+  expect(screen.queryByRole('button', { name: 'ROI·Receiver 생성' })).toBeNull()
   expect(workspaceStore.getState().roiScopes).toEqual([])
   const deletedId = leakPreviewStore.getState().candidates[0].id
   fireEvent.click(screen.getByRole('button', { name: 'Delete Point1' }))
@@ -936,14 +933,18 @@ it('distinguishes observer path detections from brightness priority and lists al
   expect(screen.getByText('직광 1 · 반사광 2')).toBeTruthy()
 })
 
-it('labels automatically estimated exits and depth variation without requiring face tags', () => {
+it('prepares a candidate without showing exit-estimation metadata', () => {
   const scene = createSceneFixture(), result = createRayTraceResultFixture()
   const candidate = {...detectLeakPreviewCandidates(scene,result).candidates[0], apertureId:'estimated:gap',
     aperturePosition:[0,0,0] as [number,number,number], apertureMethod:'opposed_neighborhood_multiscale', apertureVariationMm:.03}
   render(<AppProviders><LeakPreviewPanel scene={scene} onOpenPrecision={() => undefined} /></AppProviders>)
   act(() => leakPreviewStore.getState().setDetection(result,[],[candidate]))
-  expect(screen.getByText('출구 추정 · 깊이 변동 0.03 mm')).toBeTruthy()
-  expect(screen.getByText('자동 출구 추정 · 최외곽 확정 아님')).toBeTruthy()
+  expect(screen.queryByText(/출구 추정|출구 미확정|개구부 경유/)).toBeNull()
+  fireEvent.click(screen.getByRole('article', { name: 'Point1' }))
+  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  const [x, y, z] = candidate.center
+  expect(workspaceStore.getState().roiScopes).toMatchObject([{ point: { x, y, z } }])
+  expect(workspaceStore.getState().receivers).toHaveLength(1)
 })
 
 it('runs two Cases on the same fixed observer grid and displays the measured difference', async () => {

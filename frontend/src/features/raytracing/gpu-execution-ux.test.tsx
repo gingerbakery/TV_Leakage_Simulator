@@ -81,6 +81,7 @@ function openAdvancedOptions() {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   workspaceStore.getState().actions.resetWorkspace()
 })
 
@@ -163,9 +164,20 @@ describe('GPU execution UX', () => {
         name: '직접 삼각형 검사 (Brute force · CPU 전용)',
       }),
     ).toHaveProperty('disabled', true)
-    expect(
-      screen.getByText('GPU 선택 시 호환되는 고속 방식이 자동 적용됩니다.'),
-    ).not.toBeNull()
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    const accelerationHelp = screen.getByRole('button', {
+      name: '충돌 계산 방식 도움말',
+    })
+    fireEvent.focus(accelerationHelp)
+    expect((await screen.findByRole('tooltip')).textContent).toContain(
+      'GPU 선택 시 호환되는 고속 방식이 자동 적용됩니다.',
+    )
+    fireEvent.blur(accelerationHelp)
     expect(screen.getByLabelText('Selected compute device').textContent).toContain(
       '준비 완료 · NVIDIA RTX Test',
     )

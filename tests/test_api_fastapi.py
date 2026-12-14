@@ -374,6 +374,16 @@ class FastApiLayerTests(unittest.TestCase):
         third = ApiRuntime._map_viewer_faces_to_trace(mesh, request)
         self.assertEqual(third["emitters"][0]["face_indices"], [1])
 
+    def test_dual_mesh_rejects_partially_missing_cad_emitter_faces(self):
+        scene_mesh = {
+            "_viewer_face_source_ids": [10, 20],
+            "face_source_ids": [10, 10],
+        }
+        request = {"emitters": [{"emitter_type": "face", "face_indices": [0, 1]}]}
+
+        with self.assertRaisesRegex(ValueError, "CAD Surface"):
+            ApiRuntime._map_viewer_faces_to_trace(scene_mesh, request)
+
     def test_dual_mesh_expands_viewer_face_references_to_trace_faces(self):
         scene_mesh = {
             "face_source_ids": [10, 10, 20, 30],
@@ -400,6 +410,19 @@ class FastApiLayerTests(unittest.TestCase):
             [0, 1, 3],
         )
         self.assertEqual(request["emitters"][0]["face_indices"], [0])
+
+    def test_dual_mesh_expands_emission_roi_without_clipping_transport(self):
+        scene_mesh = {
+            "_viewer_face_source_ids": [10, 20],
+            "face_source_ids": [10, 10, 20, 20],
+        }
+        request = {"analysis_roi": {"face_indices": [1], "clip_boxes": []}}
+
+        mapped = ApiRuntime._map_viewer_faces_to_trace(scene_mesh, request)
+
+        self.assertEqual(mapped["analysis_roi"], {"face_indices": [2, 3], "clip_boxes": []})
+        self.assertNotIn("roi_faces", mapped)
+        self.assertEqual(request["analysis_roi"]["face_indices"], [1])
 
     def test_scene_response_never_exposes_private_trace_mesh(self):
         def dual_mesh_loader(cad_path: str):

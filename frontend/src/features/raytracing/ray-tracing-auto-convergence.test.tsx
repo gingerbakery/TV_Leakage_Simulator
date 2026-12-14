@@ -332,6 +332,28 @@ describe('RayTracingPanel Aim editing', () => {
     expect(distributeIntegerBudget(101, [1, 1])).toEqual([51, 50])
   })
 
+  it('preserves a copied CAD emitter seed and custom normal when assigning the target face', () => {
+    const emitter = createFaceEmitter('emitter_001', [])
+    emitter.seed = 123
+    emitter.normal_mode = 'custom'
+    emitter.custom_normal = [0, 1, 0]
+    act(() => {
+      workspaceStore.getState().actions.addCadCase({ path: 'copy-target.step', displayName: 'copy-target.step' })
+      workspaceStore.getState().actions.upsertEmitter(emitter)
+    })
+    render(<AppProviders><RayTracingPanel scene={createSceneFixture()} cameraFrame={null} /></AppProviders>)
+    fireEvent.click(screen.getByRole('button', { name: /Edit Emitter 1/i }))
+    fireEvent.click(screen.getByRole('button', { name: '뷰어에서 CAD Face 선택' }))
+    act(() => workspaceStore.getState().actions.setSelectedFaceIds([0]))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Emitter' }))
+    expect(workspaceStore.getState().emitters[0]).toMatchObject({
+      face_indices: [0],
+      seed: 123,
+      normal_mode: 'custom',
+      custom_normal: [0, 1, 0],
+    })
+  })
+
   it('saves a two-sided Emitter while preserving one Emitter identity', () => {
     const emitter = createDatumEmitter('emitter_001', [2, 3, 4], [0, 0, 0])
     act(() => {

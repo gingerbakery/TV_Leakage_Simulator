@@ -1339,13 +1339,18 @@ def _make_kernel(*, _intersector_factory=None) -> Callable[..., None]:
         stack_stride = stack_entries.size // stack_width
         best_distance = maximum_t
         best_face = -1
-        stack_entries[base] = root_entry
-        stack_nodes[base] = 0
-        stack_size = 1
-        while stack_size > 0:
-            stack_size -= 1
-            entry = stack_entries[base + stack_size * stack_stride]
-            current_node = stack_nodes[base + stack_size * stack_stride]
+        next_node = 0
+        next_entry = root_entry
+        stack_size = 0
+        while next_node >= 0 or stack_size > 0:
+            if next_node >= 0:
+                current_node = next_node
+                entry = next_entry
+                next_node = -1
+            else:
+                stack_size -= 1
+                entry = stack_entries[base + stack_size * stack_stride]
+                current_node = stack_nodes[base + stack_size * stack_stride]
             if entry > best_distance:
                 continue
             leaf_count = node_count[current_node]
@@ -1449,29 +1454,22 @@ def _make_kernel(*, _intersector_factory=None) -> Callable[..., None]:
             needed = 2 if left_hit and right_hit else (1 if left_hit or right_hit else 0)
             if stack_size + needed > stack_width:
                 return math.inf, -1, 1
+            # Keep the immediate child in scalars. Only the deferred sibling
+            # needs a global stack round trip. Preserve near-first and tie order.
             if left_hit and right_hit:
                 if left_entry <= right_entry:
-                    stack_entries[base + stack_size * stack_stride] = right_entry
-                    stack_nodes[base + stack_size * stack_stride] = right_index
-                    stack_size += 1
-                    stack_entries[base + stack_size * stack_stride] = left_entry
-                    stack_nodes[base + stack_size * stack_stride] = left_index
-                    stack_size += 1
+                    next_node, next_entry = left_index, left_entry
+                    deferred_node, deferred_entry = right_index, right_entry
                 else:
-                    stack_entries[base + stack_size * stack_stride] = left_entry
-                    stack_nodes[base + stack_size * stack_stride] = left_index
-                    stack_size += 1
-                    stack_entries[base + stack_size * stack_stride] = right_entry
-                    stack_nodes[base + stack_size * stack_stride] = right_index
-                    stack_size += 1
+                    next_node, next_entry = right_index, right_entry
+                    deferred_node, deferred_entry = left_index, left_entry
+                stack_entries[base + stack_size * stack_stride] = deferred_entry
+                stack_nodes[base + stack_size * stack_stride] = deferred_node
+                stack_size += 1
             elif left_hit:
-                stack_entries[base + stack_size * stack_stride] = left_entry
-                stack_nodes[base + stack_size * stack_stride] = left_index
-                stack_size += 1
+                next_node, next_entry = left_index, left_entry
             elif right_hit:
-                stack_entries[base + stack_size * stack_stride] = right_entry
-                stack_nodes[base + stack_size * stack_stride] = right_index
-                stack_size += 1
+                next_node, next_entry = right_index, right_entry
         if best_face < 0:
             return math.inf, -1, 0
         return best_distance, best_face, 0

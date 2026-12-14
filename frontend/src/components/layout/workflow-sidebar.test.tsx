@@ -16,7 +16,7 @@ afterEach(() => {
   leakPreviewStore.getState().clear()
 })
 
-it('opens Whole Set Lighting for a viewer pick after navigating away or collapsing the active section', () => {
+it('opens Preview for a viewer pick after navigating away or collapsing the active section', () => {
   workspaceStore.getState().actions.addCadCase({ path: 'pick.step', displayName: 'Pick' })
   const scene = createSceneFixture()
   function Sidebar() {
@@ -35,15 +35,26 @@ it('opens Whole Set Lighting for a viewer pick after navigating away or collapsi
   const detection = detectLeakPreviewCandidates(scene, result)
   act(() => leakPreviewStore.getState().setDetection(result, detection.points, detection.candidates))
   const id = detection.candidates[0].id
-  fireEvent.click(screen.getByRole('button', { name: 'Step 02 ROI' }))
-  expect(screen.getByRole('button', { name: 'Whole Set Lighting' }).getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(screen.getByRole('button', { name: 'Step 04 Ray Tracing' }))
+  expect(screen.getByRole('button', { name: 'Step 03 Preview' }).getAttribute('aria-expanded')).toBe('false')
   act(() => leakPreviewStore.getState().selectCandidate(id, 'viewer'))
-  expect(screen.getByRole('button', { name: 'Whole Set Lighting' }).getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByRole('button', { name: 'Step 03 Preview' }).getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByRole('article', { name: 'Point1' }).getAttribute('aria-current')).toBe('true')
-  fireEvent.click(screen.getByRole('button', { name: 'Whole Set Lighting' }))
-  expect(screen.getByRole('button', { name: 'Whole Set Lighting' }).getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(screen.getByRole('button', { name: 'Step 03 Preview' }))
+  expect(screen.getByRole('button', { name: 'Step 03 Preview' }).getAttribute('aria-expanded')).toBe('false')
   act(() => leakPreviewStore.getState().selectCandidate(id, 'viewer'))
   expect(screen.getByRole('article', { name: 'Point1' }).getAttribute('aria-current')).toBe('true')
+  expect(screen.getAllByRole('button', { name: /^Step \d\d / }).map(button => button.getAttribute('aria-label'))).toEqual([
+    'Step 01 Model Import', 'Step 02 Components', 'Step 03 Preview', 'Step 04 Ray Tracing', 'Step 05 Result',
+  ])
+  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  expect(screen.getByRole('button', { name: 'Step 04 Ray Tracing' }).getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByRole('button', { name: 'ROI · 활성 1개 접기' }).getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: '+ ROI 추가 후 드래그' }))
+  expect(workspaceStore.getState().roiBoxSelectionArmed).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Step 02 Components' }))
+  expect(workspaceStore.getState().roiBoxSelectionArmed).toBe(false)
+  expect(workspaceStore.getState().roiScopes).toHaveLength(1)
 })
 
 it('owns Block creation in Model Import and ends drawing when navigating to Preview', () => {
@@ -61,7 +72,7 @@ it('owns Block creation in Model Import and ends drawing when navigating to Prev
   fireEvent.click(screen.getByRole('button', { name: 'Block 만들기' }))
   const id = leakPreviewStore.getState().blockerAreaSelectionId!
   act(() => leakPreviewStore.getState().appendBlockerRegion(id, { widthMm: 15 }))
-  fireEvent.click(screen.getByRole('button', { name: 'Whole Set Lighting' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Step 03 Preview' }))
   expect(screen.queryByRole('button', { name: 'Block 만들기' })).toBeNull()
   expect(leakPreviewStore.getState().blockerAreaSelectionId).toBeNull()
   expect(workspaceStore.getState().roiBoxSelectionArmed).toBe(false)

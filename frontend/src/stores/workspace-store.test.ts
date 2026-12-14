@@ -945,9 +945,13 @@ describe('workspace store', () => {
     actions.removeCadCase(caseB)
     expect(store.getState().activeCadCaseId).toBe(caseC)
     expect(store.getState().activeCad?.path).toBe('case-c.step')
-    expect(store.getState().cadCases.map((item) => item.order)).toEqual([1, 2])
+    expect(store.getState().cadCases.map((item) => item.order)).toEqual([1, 3])
 
     actions.removeCadCase(caseA)
+    actions.addCadCase({ path: 'case-a.step', displayName: 'case-a.step' })
+    const reimported = store.getState().activeCadCaseId!
+    expect(store.getState().cadCases.map((item) => item.order)).toEqual([3, 4])
+    actions.removeCadCase(reimported)
     actions.removeCadCase(caseC)
     expect(store.getState().activeCad).toBeNull()
     expect(store.getState().activeCadCaseId).toBeNull()

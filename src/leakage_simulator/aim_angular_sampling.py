@@ -8,10 +8,27 @@ power within the complete Aim region, rather than an unrestricted hemisphere.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import lru_cache
 import math
+import time
 
 import numpy as np
+
+
+@dataclass
+class AimSamplingStats:
+    source_sec: float = 0.0
+    direction_sec: float = 0.0
+    acceptance_sec: float = 0.0
+    array_write_sec: float = 0.0
+    candidates: int = 0
+    accepted_candidates: int = 0
+    emitted: int = 0
+    proposal_batches: int = 0
+
+    def to_dict(self):
+        return {f"aim_angular_{key}": value for key, value in vars(self).items()}
 
 
 @lru_cache(maxsize=128)
@@ -137,7 +154,7 @@ def _target_proposal_bound(aim, source_bounds, maximum_pdf):
 
 
 def sample_area_angular_batch(generator, count, aim, epsilon_mm, source_sampler,
-                              *, two_sided=False, source_bounds=None):
+                              *, two_sided=False, source_bounds=None, stats=None):
     """Equal-power iid joint source/direction samples conditioned on the Target.
 
     ``source_sampler(n)`` returns (positions[n,3], outward normals[n,3], face IDs[n]).
@@ -173,6 +190,7 @@ def sample_area_angular_batch(generator, count, aim, epsilon_mm, source_sampler,
         acceptance = accepted_total / proposed if proposed else 0.25
         proposal_count = min(262_144, budget - proposed,
                              max(1024, int((count - written) / max(acceptance, 1e-4) * 1.05)))
+        started = time.perf_counter()
         points, normals, faces = source_sampler(proposal_count)
         points, normals = np.asarray(points, dtype=np.float64), np.asarray(normals, dtype=np.float64)
         faces = np.asarray(faces, dtype=np.int64)
@@ -182,12 +200,14 @@ def sample_area_angular_batch(generator, count, aim, epsilon_mm, source_sampler,
         if not np.all(np.isfinite(points)) or not np.all(np.isfinite(lengths)) or np.any(lengths <= 0.0):
             raise ValueError("Aim source sampler returned invalid points or normals")
         normals = normals / lengths[:, None]
+        source_done = time.perf_counter()
         if use_target_proposal:
             vectors = _target_points(generator, proposal_count, aim) - points
             distance_squared = np.einsum("ij,ij->i", vectors, vectors)
             if np.any(distance_squared <= max(1e-24, epsilon_mm * epsilon_mm)):
                 raise ValueError("Aim target is too close to the emitter")
             directions = vectors / np.sqrt(distance_squared)[:, None]
+            direction_done = time.perf_counter()
             cosine_source = np.einsum("ij,ij->i", directions, normals)
             if two_sided:
                 cosine_source = np.abs(cosine_source)
@@ -205,6 +225,7 @@ def sample_area_angular_batch(generator, count, aim, epsilon_mm, source_sampler,
             if two_sided:
                 normals *= np.where(generator.random(proposal_count) < 0.5, -1.0, 1.0)[:, None]
             directions = _angular_directions(generator, normals, aim.distribution, aim.gaussian_sigma_deg)
+            direction_done = time.perf_counter()
             denominator = directions @ target_normal
             distance = np.divide((np.asarray(aim.center) - points) @ target_normal, denominator,
                                  out=np.full(proposal_count, np.inf), where=np.abs(denominator) > 1e-15)
@@ -217,14 +238,26 @@ def sample_area_angular_batch(generator, count, aim, epsilon_mm, source_sampler,
             else:
                 inside = (np.abs(u) <= aim.width_mm / 2.0) & (np.abs(v) <= aim.height_mm / 2.0)
             keep = valid_distance & inside
+        acceptance_done = time.perf_counter()
         slots = np.flatnonzero(keep)
         proposed += proposal_count
-        accepted_total += len(slots)
+        accepted_count = len(slots)
+        accepted_total += accepted_count
         slots = slots[:count - written]
         end = written + len(slots)
-        out_points[written:end] = points[slots] + epsilon_mm * directions[slots]
-        out_directions[written:end] = directions[slots]
+        accepted_directions = out_directions[written:end]
+        accepted_directions[:] = directions[slots]
+        out_points[written:end] = points[slots] + epsilon_mm * accepted_directions
         out_faces[written:end] = faces[slots]
+        if stats is not None:
+            stats.source_sec += source_done - started
+            stats.direction_sec += direction_done - source_done
+            stats.acceptance_sec += acceptance_done - direction_done
+            stats.array_write_sec += time.perf_counter() - acceptance_done
+            stats.candidates += proposal_count
+            stats.accepted_candidates += accepted_count
+            stats.emitted += len(slots)
+            stats.proposal_batches += 1
         written = end
     if written < count:
         raise ValueError(

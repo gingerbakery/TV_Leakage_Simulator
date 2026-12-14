@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { RayTraceJob, RayTraceResult, ScenePayload } from '@/api'
 import {
-  BoxSelect,
   ChevronDown,
   FileBox,
   Layers3,
@@ -12,13 +11,13 @@ import {
   PanelLeftOpen,
   Play,
   ScanSearch,
-  Settings2,
   Target,
   Workflow,
 } from 'lucide-react'
 import { Accordion as AccordionPrimitive } from 'radix-ui'
 
 import { HelpTooltip } from '@/components/common'
+import { CollapsibleSection } from '@/components/common/collapsible-section'
 import { ModelImportCard } from '@/features/cad'
 import {
   ComponentTreePanel,
@@ -61,11 +60,9 @@ function ActiveCadCaseLabel() {
 export type WorkflowSectionId =
   | 'model-import'
   | 'leak-preview'
-  | 'roi'
   | 'components'
   | 'ray-tracing'
   | 'result'
-  | 'applied-settings'
 
 type AppliedSettingsTab = 'material' | 'transform'
 
@@ -114,34 +111,27 @@ const workflowSections: WorkflowSection[] = [
     icon: FileBox,
   },
   {
-    id: 'leak-preview',
-    label: 'Whole Set Lighting',
-    guide:
-      '광원 CAD Face만 선택하고 저정밀 Ray Tracing으로 전체 세트 외부의 빛 유출 위치를 탐색합니다. 3D 발광 표시에서 후보를 선택해 ROI와 정밀해석 Receiver를 자동으로 준비할 수 있습니다.',
-    icon: Lightbulb,
-  },
-  {
-    id: 'roi',
-    step: '02',
-    label: 'ROI',
-    guide:
-      '박스 드래그 또는 좌표 선택으로 분석 대상 Face 범위(ROI)를 지정합니다. 체크박스로 활성화한 Scope만 이후 Ray Tracing·결과 집계와 Viewer 격리 표시에 반영되고, 비활성 Scope는 목록에 남아있어도 계산에서 제외됩니다.',
-    icon: BoxSelect,
-  },
-  {
     id: 'components',
-    step: '03',
+    step: '02',
     label: 'Components',
     guide:
       'CAD의 부품(component) 목록입니다. 표시/숨김, 해석 제외 여부를 토글하고, 각 행의 아이콘으로 부품 단위 Material(재질)과 Transform(이동·회전)을 지정할 수 있습니다. Face를 직접 선택하면 부품 전체가 아닌 특정 면 단위로도 지정할 수 있습니다.',
     icon: Layers3,
   },
   {
+    id: 'leak-preview',
+    step: '03',
+    label: 'Preview',
+    guide:
+      '광원 CAD Face만 선택하고 저정밀 Ray Tracing으로 전체 세트 외부의 빛 유출 위치를 탐색합니다. 3D 발광 표시에서 후보를 선택해 ROI와 정밀해석 Receiver를 자동으로 준비할 수 있습니다.',
+    icon: Lightbulb,
+  },
+  {
     id: 'ray-tracing',
     step: '04',
     label: 'Ray Tracing',
     guide:
-      'Emitter(발광면)와 Receiver(수광면)를 CAD Surface 또는 Datum Plane으로 배치하고, Run Options(반사 횟수, 종료 조건, 저장할 Ray Path 수 등)를 설정한 뒤 시뮬레이션을 실행합니다.',
+      '분석 범위(ROI)를 지정하고 Emitter(발광면)와 Receiver(수광면)를 CAD Surface 또는 Datum Plane으로 배치하고, Run Options(반사 횟수, 종료 조건, 저장할 Ray Path 수 등)를 설정한 뒤 시뮬레이션을 실행합니다.',
     icon: Play,
   },
   {
@@ -151,13 +141,6 @@ const workflowSections: WorkflowSection[] = [
     guide:
       '완료된 Ray Trace 결과를 확인합니다. Receiver별 Hit 통계, Viewer에 표시되는 3D Ray Path, 그리고 Receiver를 지나는 단면으로 잘라 CAD와 Ray를 함께 보여주는 Ray Section View 이미지를 제공합니다.',
     icon: ScanSearch,
-  },
-  {
-    id: 'applied-settings',
-    label: 'Applied Settings',
-    guide:
-      '지금까지 지정한 모든 Material Assignment(부품/Face별 재질)와 Transform Rule(이동·회전)을 한 곳에서 검토하고 개별적으로 삭제할 수 있는 목록입니다. Step 03 Components에서 지정한 내용이 여기 반영됩니다.',
-    icon: Settings2,
   },
 ]
 
@@ -304,6 +287,14 @@ export function WorkflowSidebar({
   useEffect(() => {
     setExpandedSection(activeSection)
   }, [activeSection])
+  const [previewDiagnosticsTarget, setPreviewDiagnosticsTarget] = useState<HTMLDivElement | null>(null)
+  const roiScopes = useWorkspaceStore(workspaceSelectors.roiScopes)
+  const actions = useWorkspaceStore(workspaceSelectors.actions)
+  useEffect(() => {
+    if (expandedSection !== 'ray-tracing') return
+    return () => actions.setRoiBoxSelectionArmed(false)
+  }, [actions, expandedSection])
+
   const candidateRevealRequest = useLeakPreviewStore((state) => state.candidateRevealRequest)
   useEffect(() => {
     if (candidateRevealRequest) {
@@ -333,7 +324,7 @@ export function WorkflowSidebar({
           geometryBusy={isSceneLoading || Boolean(sceneErrorMessage)}
           onAccessoryImported={() => onActiveSectionChange('model-import')}
           sceneStatus={sceneStatus}
-          onImported={() => onActiveSectionChange('leak-preview')}
+          onImported={() => onActiveSectionChange('components')}
         />
       )
     }
@@ -342,13 +333,13 @@ export function WorkflowSidebar({
       return (
         <LeakPreviewPanel
           scene={scene}
-          onOpenPrecision={() => onActiveSectionChange('ray-tracing')}
+          diagnosticsTarget={previewDiagnosticsTarget}
+          onOpenPrecision={() => {
+            setExpandedSection('ray-tracing')
+            onActiveSectionChange('ray-tracing')
+          }}
         />
       )
-    }
-
-    if (sectionId === 'roi') {
-      return <RoiSelectionPanel scene={scene} />
     }
 
     if (sectionId === 'components') {
@@ -363,89 +354,94 @@ export function WorkflowSidebar({
             onEditTransform={onEditTransform}
             onDelete={onDeleteComponent}
           />
-        </div>
-      )
-    }
+          <CollapsibleSection title="Applied Settings" defaultOpen={false}>
+            <div
+              className="mb-3 grid grid-cols-2 gap-1 rounded-lg border border-border bg-background/35 p-1"
+              role="tablist"
+              aria-label="Applied settings views"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={appliedSettingsTab === 'material'}
+                className={cn(
+                  'flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium transition-colors',
+                  appliedSettingsTab === 'material'
+                    ? 'bg-primary/15 text-primary'
+                    : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground',
+                )}
+                onClick={() => setAppliedSettingsTab('material')}
+              >
+                <Palette className="size-3.5" aria-hidden="true" />
+                Material
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={appliedSettingsTab === 'transform'}
+                className={cn(
+                  'flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium transition-colors',
+                  appliedSettingsTab === 'transform'
+                    ? 'bg-primary/15 text-primary'
+                    : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground',
+                )}
+                onClick={() => setAppliedSettingsTab('transform')}
+              >
+                <Move3D className="size-3.5" aria-hidden="true" />
+                Transform
+              </button>
+            </div>
 
-    if (sectionId === 'applied-settings') {
-      return (
-        <div>
-          <div
-            className="mb-3 grid grid-cols-2 gap-1 rounded-lg border border-border bg-background/35 p-1"
-            role="tablist"
-            aria-label="Applied settings views"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={appliedSettingsTab === 'material'}
-              className={cn(
-                'flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium transition-colors',
+            <div
+              role="tabpanel"
+              aria-label={
                 appliedSettingsTab === 'material'
-                  ? 'bg-primary/15 text-primary'
-                  : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground',
-              )}
-              onClick={() => setAppliedSettingsTab('material')}
+                  ? 'Material Assignments'
+                  : 'Transform rules'
+              }
             >
-              <Palette className="size-3.5" aria-hidden="true" />
-              Material
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={appliedSettingsTab === 'transform'}
-              className={cn(
-                'flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium transition-colors',
-                appliedSettingsTab === 'transform'
-                  ? 'bg-primary/15 text-primary'
-                  : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground',
+              {appliedSettingsTab === 'material' ? (
+                <MaterialAssignmentPanel
+                  scene={scene}
+                  onEditMaterial={onEditMaterial}
+                />
+              ) : (
+                <TransformRulePanel
+                  scene={scene}
+                  onEditTransform={onEditTransform}
+                />
               )}
-              onClick={() => setAppliedSettingsTab('transform')}
-            >
-              <Move3D className="size-3.5" aria-hidden="true" />
-              Transform
-            </button>
-          </div>
-
-          <div
-            role="tabpanel"
-            aria-label={
-              appliedSettingsTab === 'material'
-                ? 'Material Assignments'
-                : 'Transform rules'
-            }
-          >
-            {appliedSettingsTab === 'material' ? (
-              <MaterialAssignmentPanel
-                scene={scene}
-                onEditMaterial={onEditMaterial}
-              />
-            ) : (
-              <TransformRulePanel
-                scene={scene}
-                onEditTransform={onEditTransform}
-              />
-            )}
-          </div>
+            </div>
+          </CollapsibleSection>
         </div>
       )
     }
 
     if (sectionId === 'ray-tracing') {
       return (
-        <RayTracingPanel
-          scene={scene}
-          cameraFrame={cameraFrame}
-          editRequest={rayObjectEditRequest}
-          autoConvergenceCancelToken={autoConvergenceCancelToken}
-          batchRayTracingRunning={batchRayTracingRunning}
-          batchRayTracingProgress={batchRayTracingProgress}
-          onOpenBatchRayTracing={onOpenBatchRayTracing}
-          onRunReceiverViewSweep={onRunReceiverViewSweep}
-          onOpenReceiverViewSweep={onOpenReceiverViewSweep}
-          receiverViewSweepRunning={receiverViewSweepRunning}
-          onEditRequestHandled={onRayObjectEditRequestHandled}
-        />
+        <div className="space-y-2">
+          <CollapsibleSection
+            title={`ROI · 활성 ${roiScopes.filter((scope) => scope.active).length}개`}
+            defaultOpen={roiScopes.some((scope) => scope.active)}
+            onOpenChange={(open) => { if (!open) actions.setRoiBoxSelectionArmed(false) }}
+          >
+            <RoiSelectionPanel scene={scene} />
+          </CollapsibleSection>
+          <RayTracingPanel
+            scene={scene}
+            cameraFrame={cameraFrame}
+            editRequest={rayObjectEditRequest}
+            autoConvergenceCancelToken={autoConvergenceCancelToken}
+            batchRayTracingRunning={batchRayTracingRunning}
+            batchRayTracingProgress={batchRayTracingProgress}
+            onOpenBatchRayTracing={onOpenBatchRayTracing}
+            onRunReceiverViewSweep={onRunReceiverViewSweep}
+            onOpenReceiverViewSweep={onOpenReceiverViewSweep}
+            receiverViewSweepRunning={receiverViewSweepRunning}
+            onEditRequestHandled={onRayObjectEditRequestHandled}
+            previewDiagnosticsRef={setPreviewDiagnosticsTarget}
+          />
+        </div>
       )
     }
 
@@ -545,10 +541,13 @@ export function WorkflowSidebar({
                     />
                     <AccordionContent
                       data-workflow-section-content={section.id}
+                      forceMount={section.id === 'leak-preview' ? true : undefined}
+                      hidden={section.id === 'leak-preview' && expandedSection !== 'leak-preview' ? true : undefined}
                       style={section.id === 'leak-preview' ? { overflow: 'clip' } : undefined}
                       className="mt-1.5 mb-2 min-w-0 rounded-lg border border-blue-300/80 bg-slate-200/70 px-2.5 pt-2.5 dark:border-blue-700/70 dark:bg-slate-900/85"
                     >
-                      {renderPanel(section.id)}
+                      {(section.id !== 'leak-preview' || expandedSection === 'leak-preview' || expandedSection === 'ray-tracing') &&
+                        renderPanel(section.id)}
                     </AccordionContent>
                   </AccordionItem>
                 )

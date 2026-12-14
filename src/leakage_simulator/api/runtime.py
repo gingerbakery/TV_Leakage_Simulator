@@ -1566,8 +1566,11 @@ class ApiRuntime:
             "roi_emitter_geometry": [{key: item.get(key) for key in (
                 "emitter_id", "emitter_type", "face_indices", "source_component_ids", "center", "u_axis", "v_axis",
                 "width_mm", "height_mm", "surface_construction", "polygon_vertices")}
-                for item in request_payload.get("emitters", [])] if request_payload.get("analysis_roi") or request_payload.get("roi_faces") else [],
-            "roi_depth_receivers": [{key: value for key, value in receiver.items() if key != "observer_reference_path"}
+                for item in request_payload.get("emitters", [])] if request_payload.get("analysis_roi") or request_payload.get("roi_faces") or request_payload.get("roi_clip_boxes") else [],
+            "roi_depth_receivers": [{
+                **{key: receiver.get(key) for key in ("normal", "u_axis", "v_axis", "width_mm", "height_mm")},
+                "center_z": receiver.get("center", (0.0, 0.0, 0.0))[2],
+            }
                 for receiver in request_payload.get("receivers", [])] if any(
                 box.get("z_unbounded") is True for box in [
                     *request_payload.get("roi_clip_boxes", []),
@@ -1820,6 +1823,11 @@ class ApiRuntime:
         referenced_viewer_faces.update(
             int(value) for value in request_payload.get("roi_faces", [])
         )
+        analysis_roi = request_payload.get("analysis_roi")
+        if isinstance(analysis_roi, dict):
+            referenced_viewer_faces.update(
+                int(value) for value in analysis_roi.get("face_indices", [])
+            )
         for assignment in assignments:
             if (
                 isinstance(assignment, dict)
@@ -1868,7 +1876,16 @@ class ApiRuntime:
                 isinstance(emitter, dict)
                 and str(emitter.get("emitter_type") or "face") == "face"
             ):
-                emitter["face_indices"] = expand(emitter.get("face_indices"))
+                face_indices = emitter.get("face_indices") or []
+                # Keeping only the surviving faces changes the emitting area
+                # and can concentrate total power onto a different surface.
+                if any(
+                    not 0 <= int(index) < len(viewer_sources)
+                    or int(viewer_sources[int(index)]) not in source_to_trace
+                    for index in face_indices
+                ):
+                    raise ValueError("CAD Surface 광원 면이 해석 메시에서 누락되었습니다. 도면을 다시 열고 광원 면을 확인하세요.")
+                emitter["face_indices"] = expand(face_indices)
         for assignment in assignments:
             if (
                 isinstance(assignment, dict)
@@ -1882,6 +1899,10 @@ class ApiRuntime:
         normalized["optical_assignments"] = assignments
         if request_payload.get("roi_faces"):
             normalized["roi_faces"] = expand(request_payload.get("roi_faces"))
+        if isinstance(analysis_roi, dict) and analysis_roi.get("face_indices"):
+            normalized["analysis_roi"] = dict(
+                analysis_roi, face_indices=expand(analysis_roi["face_indices"]),
+            )
         return normalized
 
     @staticmethod

@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from leakage_simulator.aim_angular_sampling import sample_area_angular_batch, sample_sphere_angles
+from leakage_simulator.aim_angular_sampling import AimSamplingStats, sample_area_angular_batch, sample_sphere_angles
 
 
 def aim_spec(**changes):
@@ -43,6 +43,25 @@ def circle_lambertian_capture(source_x):
 
 
 class AimAngularSamplingTests(unittest.TestCase):
+    def test_area_metrics_count_candidates_without_changing_samples(self):
+        count = 3000
+        aim = aim_spec()
+        baseline_rng = np.random.default_rng(17)
+        measured_rng = np.random.default_rng(17)
+        stats = AimSamplingStats()
+        expected = sample_area_angular_batch(
+            baseline_rng, count, aim, 1e-6, fixed_source(baseline_rng),
+        )
+        measured = sample_area_angular_batch(
+            measured_rng, count, aim, 1e-6, fixed_source(measured_rng), stats=stats,
+        )
+        for before, after in zip(expected, measured):
+            np.testing.assert_array_equal(before, after)
+        self.assertEqual(stats.emitted, count)
+        self.assertGreaterEqual(stats.accepted_candidates, count)
+        self.assertGreaterEqual(stats.candidates, stats.accepted_candidates)
+        self.assertGreater(stats.proposal_batches, 0)
+
     def test_sphere_lambertian_uses_cosine_weighted_solid_angle(self):
         quantiles = (np.arange(100_000) + 0.5) / 100_000
         aim = aim_spec(sphere_upper_deg=20.0, sphere_lower_deg=70.0)

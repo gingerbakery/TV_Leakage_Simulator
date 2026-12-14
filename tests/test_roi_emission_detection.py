@@ -32,6 +32,19 @@ def setup():
 
 
 class RoiEmissionDetectionTests(unittest.TestCase):
+    def test_detection_only_keeps_source_and_filters_receiver_hits(self):
+        scene, payload = setup()
+        payload["analysis_roi"].update(detection_only=True, face_indices=[])
+        trace = build_direct_trace_input(scene, payload)
+        emitter = trace.emitters[0]
+        self.assertAlmostEqual(emitter.power_lumen, 100)
+        self.assertAlmostEqual(emitter.width_mm, 10)
+        self.assertTrue(trace.analysis_roi["context_geometry_retained"])
+        self.assertEqual(len(trace.analysis_roi["detection_boxes"]), 1)
+        result = run_direct_ray_trace(trace)
+        self.assertGreater(result.receiver_hit_count, 0)
+        self.assertLess(result.receiver_hit_count, 256)
+
     def test_unbounded_z_retains_distant_plane_sources_and_xy_crop(self):
         scene, payload = setup()
         box = payload["analysis_roi"]["clip_boxes"][0]
@@ -203,6 +216,9 @@ class RoiEmissionDetectionTests(unittest.TestCase):
             self.assertEqual(key,runtime._trace_geometry_cache_key(scene,altered))
             payload["analysis_roi"]["clip_boxes"][0]["z_unbounded"] = True
             unlimited_key = runtime._trace_geometry_cache_key(scene,payload)
+            receiver_only = copy.deepcopy(payload)
+            receiver_only["receivers"][0].update(resolution=[16, 16], acceptance_angle_deg=25)
+            self.assertEqual(unlimited_key, runtime._trace_geometry_cache_key(scene, receiver_only))
             altered = copy.deepcopy(payload); altered["receivers"][0]["center"][2] = 10000
             self.assertNotEqual(unlimited_key,runtime._trace_geometry_cache_key(scene,altered))
 

@@ -162,6 +162,7 @@ export interface RoiScope {
   components: RoiComponentClip[]
   active: boolean
   clipBox?: RoiClipBox
+  detectionOnly?: boolean
   observerView?: { horizontalDeg: number; verticalDeg: number; direction: [number, number, number] }
   point?: Vector3Value
 }
@@ -172,6 +173,7 @@ export interface RoiScopeInput {
   view: RoiView
   components: RoiComponentClip[]
   clipBox?: RoiClipBox
+  detectionOnly?: boolean
   observerView?: { horizontalDeg: number; verticalDeg: number; direction: [number, number, number] }
   point?: Vector3Value
 }
@@ -1471,9 +1473,10 @@ export function createWorkspaceStore(): WorkspaceStoreApi {
           // CAD path for identical files. Importing that path again must
           // still create an independent analysis Case with its own setup and
           // results instead of merely reactivating the first Case.
+          const order = state.cadCases.reduce((max, item) => Math.max(max, item.order), 0) + 1
           const nextCase = {
-            caseId: `cad-case-${Date.now()}-${state.cadCases.length + 1}`,
-            order: state.cadCases.length + 1,
+            caseId: `cad-case-${Date.now()}-${order}`,
+            order,
             cad,
             visible: true,
             workspaceState: { ...blankProjectState(), ...materialLibrary(state) },
@@ -1647,15 +1650,11 @@ export function createWorkspaceStore(): WorkspaceStoreApi {
           const remaining = state.cadCases.filter(
             (item) => item.caseId !== caseId,
           )
-          const reordered = remaining.map((item, index) => ({
-            ...item,
-            order: index + 1,
-          }))
           if (caseId !== state.activeCadCaseId) {
-            return { cadCases: reordered }
+            return { cadCases: remaining }
           }
           const nextCase =
-            reordered[Math.min(removedIndex, reordered.length - 1)] ?? null
+            remaining[Math.min(removedIndex, remaining.length - 1)] ?? null
           if (!nextCase) {
             return {
               activeCad: null,
@@ -1668,7 +1667,7 @@ export function createWorkspaceStore(): WorkspaceStoreApi {
           return {
             activeCad: nextCase.cad,
             activeCadCaseId: nextCase.caseId,
-            cadCases: reordered.map((item) => ({
+            cadCases: remaining.map((item) => ({
               ...item,
               visible: item.caseId === nextCase.caseId,
             })),
@@ -2292,6 +2291,7 @@ export function createWorkspaceStore(): WorkspaceStoreApi {
                 components,
                 active: true,
                 clipBox,
+                detectionOnly: scope.detectionOnly,
                 observerView: scope.observerView ? structuredClone(scope.observerView) : undefined,
                 point: scope.point
                   ? normalizeVector(scope.point)

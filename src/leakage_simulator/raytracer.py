@@ -145,6 +145,7 @@ from .wavefront_event_tape import (
     TERMINAL_RECEIVER as TAPE_TERMINAL_RECEIVER,
 )
 from .aim_sampling import AIM_SAMPLING_CONTRACT, AIM_SPHERE_SAMPLING_CONTRACT, AIM_ANGULAR_SAMPLING_CONTRACT, sample_aim_ray, validate_emitter_aim
+from .aim_angular_sampling import AimSamplingStats
 from .fast_sampling import uses_angular_aim_area
 
 
@@ -919,6 +920,8 @@ class _GpuResidentWavefrontStats:
     event_max_batch_size: int = 0
     event_window_contract: Optional[str] = None
     event_window_retry_count: int = 0
+    event_window_retry_max_record_depth: int = 0
+    event_window_retry_max_next_depth: int = 0
     event_window_retried_primary_count: int = 0
     event_window_abandoned_kernel_sec: float = 0.0
     event_window_abandoned_total_sec: float = 0.0
@@ -927,6 +930,8 @@ class _GpuResidentWavefrontStats:
 
     def record_window_retry(self, error):
         self.event_window_retry_count += 1
+        self.event_window_retry_max_record_depth = max(self.event_window_retry_max_record_depth, error.record_depth)
+        self.event_window_retry_max_next_depth = max(self.event_window_retry_max_next_depth, error.next_depth)
         self.event_window_retried_primary_count += error.ray_count
         self.event_window_abandoned_kernel_sec += error.kernel_sec
         self.event_window_abandoned_total_sec += error.total_sec
@@ -1050,6 +1055,8 @@ class _GpuResidentWavefrontStats:
             "gpu_event_record_depth": self.event_record_depth,
             "gpu_event_max_batch_size": self.event_max_batch_size,
             "gpu_event_window_retry_count": self.event_window_retry_count,
+            "gpu_event_window_retry_max_record_depth": self.event_window_retry_max_record_depth,
+            "gpu_event_window_retry_max_next_depth": self.event_window_retry_max_next_depth,
             "gpu_event_window_retried_primary_count": self.event_window_retried_primary_count,
             "gpu_event_window_abandoned_kernel_sec": self.event_window_abandoned_kernel_sec,
             "gpu_event_window_abandoned_total_sec": self.event_window_abandoned_total_sec,
@@ -2408,6 +2415,7 @@ def run_direct_ray_trace(
     rng = random.Random(trace_input.config.seed)
     primary_preparation_baseline = native_cpu_sampling.snapshot()
     primary_prefetch_stats = PrimaryPrefetchStats()
+    aim_sampling_stats = AimSamplingStats()
     intersection_stats = _IntersectionDispatchStats(
         intersection_backend=effective_acceleration_structure,
         requested_provider=intersection_provider,
@@ -2898,6 +2906,7 @@ def run_direct_ray_trace(
                         face_batch_geometry,
                         trace_input.config.epsilon_mm,
                         emitter_seed,
+                        aim_stats=aim_sampling_stats,
                     )
                 )
             elif receiver_mis_enabled:
@@ -2931,13 +2940,15 @@ def run_direct_ray_trace(
                         emitter,
                         trace_input.config.epsilon_mm,
                         emitter_seed,
+                        aim_stats=aim_sampling_stats,
                     )
                 )
             ray_batches = prefetch_primary_batches(
                 ray_batches, primary_prefetch_stats,
                 enabled=bool(
-                    gpu_resident_context is not None
-                    and not gpu_resident_stats.provider_disabled
+                    ((gpu_resident_context is not None and not gpu_resident_stats.provider_disabled)
+                     or (gpu_compute_requested and intersection_provider == "gpu_cuda"
+                         and uses_angular_aim_area(emitter)))
                     and (event_window_batch_size(gpu_resident_context, requested_intersection_batch_size, trace_input.config.max_depth)
                          if gpu_event_window_requested else intersection_batch_size) >= 8192
                     and emitter.ray_count > 65536
@@ -3138,6 +3149,9 @@ def run_direct_ray_trace(
                     break
                 emitter_ray_offset += len(origin_batch)
             if stopped_early:
+                close_batches = getattr(ray_batches, "close", None)
+                if close_batches is not None:
+                    close_batches()
                 break
             continue
         if wavefront_reducer_stats.retained_result is not None:
@@ -3752,6 +3766,7 @@ def run_direct_ray_trace(
         "wavefront_total_sec": wavefront_summary["total_sec"],
         **native_cpu_sampling.delta_stats(primary_preparation_baseline),
         **primary_prefetch_stats.to_dict(),
+        **aim_sampling_stats.to_dict(),
         "optical_resolution_sec": optical_resolution_sec,
         "optical_routing_cache_status": (
             resolved_optical_by_face.routing_cache_status
