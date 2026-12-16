@@ -394,6 +394,7 @@ class _IntersectionDispatchStats:
     batch_max_size: int = 0
     batch_ray_count: int = 0
     elapsed_sec: float = 0.0
+    intersection_query_wall_sec: float = 0.0
     reference_batch_count: int = 0
     reference_batch_sec: float = 0.0
     native_attempt_count: int = 0
@@ -538,6 +539,7 @@ class _IntersectionDispatchStats:
         min_t: float = 1e-8,
         max_t: Optional[float] = None,
     ) -> Optional[HitRecord]:
+        started = time.perf_counter()
         self.scalar_query_count += 1
         if self.requested_provider == "gpu_cuda":
             # PERF-3C deliberately exposes only a batch CUDA contract.  A
@@ -588,9 +590,10 @@ class _IntersectionDispatchStats:
                 )
                 self.native_jit_compile_sec += execution.jit_compile_sec
                 self.native_provider_version = execution.numba_version
+                self.intersection_query_wall_sec += time.perf_counter() - started
                 return hit
         self.reference_scalar_query_count += 1
-        return mesh.intersect_ray(
+        hit = mesh.intersect_ray(
             origin,
             direction,
             ignore_face=ignore_face,
@@ -598,6 +601,8 @@ class _IntersectionDispatchStats:
             max_t=max_t,
             backend=self.intersection_backend,
         )
+        self.intersection_query_wall_sec += time.perf_counter() - started
+        return hit
 
     def intersect_batch(
         self,
@@ -761,7 +766,9 @@ class _IntersectionDispatchStats:
         self.batch_count += 1
         self.batch_max_size = max(self.batch_max_size, ray_count)
         self.batch_ray_count += ray_count
-        self.elapsed_sec += time.perf_counter() - started
+        elapsed = time.perf_counter() - started
+        self.elapsed_sec += elapsed
+        self.intersection_query_wall_sec += elapsed
         return hits
 
     def to_summary(self) -> Dict[str, object]:
@@ -803,6 +810,7 @@ class _IntersectionDispatchStats:
             "intersection_ray_count": self.batch_ray_count + self.scalar_query_count,
             "intersection_scalar_query_count": self.scalar_query_count,
             "intersection_sec": self.elapsed_sec,
+            "intersection_query_wall_sec": self.intersection_query_wall_sec,
             "intersection_timing_scope": "batch_dispatch_only",
             "requested_intersection_provider": self.requested_provider,
             "intersection_provider": effective_provider,

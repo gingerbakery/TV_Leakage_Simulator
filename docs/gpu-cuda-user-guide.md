@@ -270,6 +270,33 @@ PERF-3D GPU build의 비교다. CPU와 GPU를 직접 비교한 수치가 아니�
 | 같은 장면의 warm GPU run | GPU batch가 실제 성공했을 때 비교 가능 |
 | CAD import·BVH build만 비교 | GPU ray-tracing 속도 증거가 아님 |
 
+### CPU/GPU 단계별 실행 로그
+
+소스 실행 로그는 CPU의 경우 `outputs/cpu-runtime/server-*.log`, GPU launcher의 경우
+`outputs/gpu-runtime/server-*.log`에 있다. `ray.end` (동기 API는 `ray.direct_end`)에서
+도면 목록, 해석 유형, 요청 장치와 실제 실행 상태, `stage_timings_sec`를 확인한다.
+
+| 비교 항목 | 로그 필드 |
+| --- | --- |
+| 도면 입고 | `cad.upload.body_read_sec`, `save_sec` |
+| 도면 로딩 및 메시 생성 | `cad.scene_ready.elapsed_sec`, `import_timings_sec`, `cache` |
+| BVH 준비 및 구축 | `bvh_preparation`, `bvh_build` |
+| 독립 BVH 교차 탐색 | `bvh_queries` |
+| 교차 탐색·반사 통합 실행 | `cpu_fused_transport_execute`, `cuda_resident_transport_kernel` |
+| Ray Tracing 및 결과 정리 | `ray_tracing`, `result_preparation`, `analysis_total` |
+
+시간 단위는 초다. 업로드는 `stored_name`, 로딩은 `scene_token`으로 분석 결과와
+연결한다. `bvh_queries`는 독립 교차 호출의 벽시계 시간이며 장치 호출·전송이 포함될 수
+있다. 통합 실행의 BVH 교차 시간은 커널에서 따로 계측하지 않는다. BVH 준비는 분석 준비
+시간에, 교차 탐색과 통합 실행은 Ray Tracing 시간에 포함되어 있으므로 합산하지 않는다.
+`null`은 해당 실행에서 별도 측정값이 없음을 뜻한다. 통합 경로만 실행되면 독립 교차
+호출 시간은 0으로 기록될 수 있다.
+
+동일 도면·광선 수·깊이로 비교하고 `cad_scene_load.cache`,
+`prepared_geometry_cache`, `result_cache_decision`을 같이 확인한다. 결과 캐시
+`hit`는 재계산 없이 반환된 결과다. 실제 CUDA 사용 여부는
+`compute.compute_execution_state`와 `compute.gpu_cuda_gpu_success_count`를 함께 확인한다.
+
 ## F. 문제 해결
 
 Source launcher는 서버 실행마다 `[SERVER LOG]`에

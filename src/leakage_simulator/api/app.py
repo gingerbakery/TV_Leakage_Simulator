@@ -193,6 +193,7 @@ def create_app(
         try:
             scene_started_at = time.perf_counter()
             payload = api_runtime.load_composite_scene([cad, *aux])
+            scene_token = payload["metadata"]["scene_token"]
             if format.strip().lower() == "binary":
                 binary_started_at = time.perf_counter()
                 manifest, blocks = prepare_scene_binary(payload)
@@ -201,7 +202,7 @@ def create_app(
                     + len(manifest)
                     + int(json.loads(manifest)["binary"]["byte_length"])
                 )
-                log_event("cad.serialize", format="binary", response_bytes=binary_bytes,
+                log_event("cad.serialize", scene_token=scene_token, format="binary", response_bytes=binary_bytes,
                           elapsed_sec=time.perf_counter() - binary_started_at)
                 print(
                     "[CAD] {:<24} {:>8.3f}s | {:.2f} MB".format(
@@ -233,7 +234,7 @@ def create_app(
             serialization_sec = (
                 time.perf_counter() - serialization_started_at
             )
-            log_event("cad.serialize", format="json", response_bytes=len(response.body),
+            log_event("cad.serialize", scene_token=scene_token, format="json", response_bytes=len(response.body),
                       elapsed_sec=serialization_sec)
             print(
                 "[CAD] {:<24} {:>8.3f}s | {:.2f} MB".format(
@@ -286,6 +287,11 @@ def create_app(
             write_started_at = time.perf_counter()
             result = api_runtime.save_upload(filename, content)
             write_sec = time.perf_counter() - write_started_at
+            log_event(
+                "cad.upload", source=Path(filename).name.strip(), stored_name=Path(result["path"]).name,
+                cache_hit=result["cache_hit"], body_read_sec=body_sec,
+                save_sec=write_sec, upload_bytes=len(content),
+            )
             print(
                 "[CAD] upload received          {:>8.3f}s | {:.2f} MB".format(
                     body_sec,

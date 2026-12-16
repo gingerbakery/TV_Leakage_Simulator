@@ -7,6 +7,16 @@ from leakage_simulator.raytracer import _build_receiver_frame, validate_path_gui
 from leakage_simulator.types import RayTraceContributionSummary, ReceiverSpec
 
 
+# These timers measure work within each pass. BVH build is shared across passes.
+ADDITIVE_TRACE_TIMERS = (
+    "intersection_query_wall_sec",
+    "wavefront_cpu_transport_execute_sec",
+    "wavefront_cpu_transport_total_sec",
+    "gpu_resident_wavefront_kernel_sec",
+    "gpu_resident_wavefront_total_sec",
+)
+
+
 def _receiver_groups(receivers, *, diagnostics=False):
     groups = {}
     for receiver in receivers:
@@ -92,6 +102,10 @@ def _combine(trace, passes, elapsed, *, incomplete, requested_passes, rays_per_p
     performance = {}
     for row in performance_rows:
         _sum_counters(performance, row)
+    for key in ADDITIVE_TRACE_TIMERS:
+        values = [row[key] for row in performance_rows if key in row]
+        if values:
+            performance[key] = sum(values)
     states = [row["compute_execution_state"] for row in performance_rows]
     if len(set(states)) > 1:
         performance["compute_execution_state"] = "gpu_mixed"

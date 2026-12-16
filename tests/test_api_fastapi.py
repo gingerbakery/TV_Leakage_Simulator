@@ -107,17 +107,20 @@ class FastApiLayerTests(unittest.TestCase):
 
     def test_completed_job_log_contains_forward_and_observer_compute_evidence(self):
         forward = {"compute_execution_state": "gpu_active", "gpu_cuda_gpu_success_count": 3}
+        timing = {"acceleration_structure": "bvh", "bvh_build_sec": .1, "intersection_query_wall_sec": .2,
+                  "gpu_resident_wavefront_success_count": 1, "gpu_resident_wavefront_total_sec": .3}
         observer = {"compute_execution_state": "gpu_mixed", "gpu_cuda_gpu_success_count": 2,
                     "intersection_fallback_count": 1}
         result = {"total_rays": 2, "metrics": {
-            "_performance_summary": forward,
+            "_performance_summary": {**forward, **timing},
             "_observer_probe_summary": {"performance": observer, "planned_count": 4, "attempted_count": 4},
         }}
         self.runtime._trace_runner = Mock(return_value=SimpleNamespace(to_dict=lambda: result))
         scene = self.runtime.load_scene("diagnostics.step")
         output = io.StringIO()
         with redirect_stdout(output):
-            job = self.runtime.start_raytrace_job({"scene_token": scene["metadata"]["scene_token"]})
+            job = self.runtime.start_raytrace_job({"scene_token": scene["metadata"]["scene_token"],
+                                                   "config": {"compute_backend": "gpu_cuda"}})
             for _ in range(100):
                 lines = [line for line in output.getvalue().splitlines() if line.startswith("[DIAG] ")]
                 records = [json.loads(line.removeprefix("[DIAG] ")) for line in lines]
@@ -128,11 +131,48 @@ class FastApiLayerTests(unittest.TestCase):
         self.assertIsNotNone(end)
         self.assertEqual(end["job_id"], job["job_id"])
         self.assertEqual(end["status"], "completed")
+        self.assertEqual(end["analysis_mode"], "precision")
+        self.assertEqual(end["geometry_mode"], "precision")
+        self.assertEqual(end["compute_backend"], "gpu_cuda")
+        self.assertEqual(end["scene_token"], scene["metadata"]["scene_token"])
+        self.assertEqual(end["cad_sources"][0]["name"], "diagnostics.step")
+        self.assertTrue(all(end[key] >= 0 for key in ("prep_sec", "trace_sec", "post_sec", "total_sec")))
+        stages = end["stage_timings_sec"]
+        self.assertGreaterEqual(stages["cad_scene_load"], 0)
+        self.assertEqual(stages["bvh_build"], .1)
+        self.assertEqual(stages["bvh_queries"], .2)
+        self.assertEqual(stages["cuda_resident_transport_total"], .3)
+        self.assertIsNone(stages["cpu_fused_transport_execute"])
+        self.assertEqual(stages["ray_tracing"], end["trace_sec"])
+        self.assertEqual(self.runtime.raytrace_job_snapshot(job["job_id"])["total_elapsed_sec"], end["total_sec"])
         for key, value in forward.items():
             self.assertEqual(end["compute"][key], value)
         for key, value in observer.items():
             self.assertEqual(end["observer_compute"][key], value)
         self.assertEqual(end["observer_workload"]["attempted_count"], 4)
+
+    def test_preview_logs_both_cad_sources_even_with_precision_geometry(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            uploaded = self.runtime.save_upload("원본.step", b"sample CAD")
+            scene = self.runtime.load_composite_scene([uploaded["path"], "accessory.step"])
+            result = self.runtime.run_raytrace_direct({
+                "scene_token": scene["metadata"]["scene_token"],
+                "resume_scope": "preview:case",
+                "geometry_mode": "precision",
+            })
+        records = [json.loads(line.removeprefix("[DIAG] ")) for line in output.getvalue().splitlines()
+                   if line.startswith("[DIAG] ")]
+        end = next(row for row in records if row["event"] == "ray.direct_end")
+        loaded = next(row for row in records if row["event"] == "cad.scene_ready"
+                      and row["scene_token"] == end["scene_token"])
+        self.assertEqual(end["analysis_mode"], "preview")
+        self.assertEqual(end["geometry_mode"], "precision")
+        self.assertEqual(end["compute_backend"], "cpu")
+        self.assertEqual(end["stage_timings_sec"]["cad_scene_load"], loaded["elapsed_sec"])
+        self.assertEqual(end["run_id"], result["run_id"])
+        self.assertEqual(end["cad_sources"], loaded["cad_sources"])
+        self.assertEqual([source["name"] for source in end["cad_sources"]], ["원본.step", "accessory.step"])
 
     def test_preparation_iterator_failure_exposes_source_before_any_rays_run(self):
         def broken_builder(scene_mesh, request_payload):

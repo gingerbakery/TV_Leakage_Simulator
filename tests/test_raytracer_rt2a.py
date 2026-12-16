@@ -102,13 +102,21 @@ class RayTracerRT2AOcclusionTests(unittest.TestCase):
         disabled = replace(wide, receiver_id="disabled", enabled=False)
         trace.receivers = [wide, narrow, blocked, disabled]
         progress = []
+        pass_query_times = []
+
+        def trace_pass(trace_input, **kwargs):
+            result = run_direct_ray_trace(trace_input, **kwargs)
+            pass_query_times.append(result.metrics["_performance_summary"]["intersection_query_wall_sec"])
+            return result
 
         result = trace_receiver_passes(
-            run_direct_ray_trace, trace, progress_callback=lambda done, total: progress.append((done, total)),
+            trace_pass, trace, progress_callback=lambda done, total: progress.append((done, total)),
         )
         self.assertEqual(result.total_rays, 400)
         self.assertEqual(progress[-1], (400, 400))
         self.assertEqual(result.metrics["_performance_summary"]["receiver_pass_count"], 2)
+        self.assertEqual(len(pass_query_times), 2)
+        self.assertEqual(result.metrics["_performance_summary"]["intersection_query_wall_sec"], sum(pass_query_times))
         self.assertEqual(result.receiver_hit_count + result.terminated_ray_count, result.total_rays)
         self.assertEqual([grid.receiver_id for grid in result.receiver_grids], ["wide", "narrow", "blocked"])
         for receiver, grid in zip(trace.receivers, result.receiver_grids):

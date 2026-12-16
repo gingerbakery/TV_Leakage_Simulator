@@ -359,6 +359,7 @@ class Perf3B1BatchRayTracerTests(unittest.TestCase):
         self.assertIs(performance["native_batch"], False)
         self.assertIsInstance(performance["intersection_sec"], float)
         self.assertGreaterEqual(performance["intersection_sec"], 0.0)
+        self.assertGreater(performance["intersection_query_wall_sec"], 0.0)
 
         encoded = json.dumps(result.to_dict(), allow_nan=False)
         restored = json.loads(encoded)

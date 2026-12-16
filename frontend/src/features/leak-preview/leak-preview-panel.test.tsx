@@ -710,9 +710,21 @@ it('invalidates old Preview results after Allowed Area changes and includes the 
   result.receivers = [receiver]
   result.receiver_grids = [{ receiver_id: receiver.receiver_id, resolution: [1, 1], flux_lumen: [[1]], bin_area_mm2: 1, hit_count: 1 }]
   result.stored_paths = []
-  mocks.job = { job_id: 'preview-test', status: 'completed', phase: 'completed', result }
+  mocks.job = {
+    job_id: 'preview-test', status: 'running', phase: 'tracing', total_elapsed_sec: 2.5, progress: 0.5,
+  }
+  view.rerender(<AppProviders><LeakPreviewPanel scene={scene} onOpenPrecision={() => undefined} /></AppProviders>)
+  expect(screen.getByText('Preview 경과 2.5초')).toBeTruthy()
+  mocks.job = {
+    job_id: 'preview-test', status: 'completed', phase: 'completed', result,
+    total_elapsed_sec: 4.5, preparation_elapsed_sec: 1, trace_elapsed_sec: 3, post_elapsed_sec: 0.5,
+  }
   view.rerender(<AppProviders><LeakPreviewPanel scene={scene} onOpenPrecision={() => undefined} /></AppProviders>)
   await waitFor(() => expect(leakPreviewStore.getState().candidates.length).toBeGreaterThan(0))
+  expect(screen.getByText('Preview 소요 4.5초')).toBeTruthy()
+  expect(screen.getByText('준비 1초')).toBeTruthy()
+  expect(screen.getByText('추적 3초')).toBeTruthy()
+  expect(screen.getByText('결과 정리 0.5초')).toBeTruthy()
   const previous = leakPreviewStore.getState().result
   const candidates = leakPreviewStore.getState().candidates
   fireEvent.click(screen.getByRole('button',{name:'Leak point List 접기'}))

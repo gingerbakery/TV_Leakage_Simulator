@@ -299,6 +299,12 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
   }, [migrateAllowedAreas, scene])
 
   const activeJob = job?.job_id === jobId ? job : undefined
+  const previewElapsed = activeJob?.total_elapsed_sec
+  const previewTimings = [
+    { label: '준비', seconds: activeJob?.preparation_elapsed_sec },
+    { label: '추적', seconds: activeJob?.trace_elapsed_sec },
+    { label: '결과 정리', seconds: activeJob?.post_elapsed_sec },
+  ]
   // A missing response is an unknown job state, not evidence of completion.
   const isRunning = startMutation.isPending || Boolean(jobId && !activeJob) || activeJob?.status === 'queued' || activeJob?.status === 'running'
   const queryError = jobId && jobQuery.isError ? `작업 상태 조회 실패 · Job ${jobId} · ${jobQuery.error instanceof Error ? jobQuery.error.message : '서버 응답을 확인할 수 없습니다.'}` : null
@@ -1131,6 +1137,19 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
           <HelpTooltip label="Preview 다시 계산 도움말">같은 입력이면 완료 결과를 불러옵니다. 다시 계산을 선택하면 Preview 계산을 새로 실행합니다.</HelpTooltip>
         </div> : null}
         {queryError ? <div className="space-y-1 text-xs text-destructive"><div>{queryError}</div><Button size="sm" variant="outline" onClick={() => void jobQuery.refetch()}>상태 다시 조회</Button></div> : null}
+        {typeof previewElapsed === 'number' && Number.isFinite(previewElapsed) ? (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums">
+            <span className="font-medium">
+              {activeJob?.result_reused_from_job_id ? '결과 불러오기' : isRunning ? 'Preview 경과' : 'Preview 소요'} {previewElapsed.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}초
+            </span>
+            {activeJob?.status === 'completed' && !activeJob.result_reused_from_job_id && !activeJob.resumed_from_job_id
+              ? previewTimings.map(({ label, seconds }) => typeof seconds === 'number' && Number.isFinite(seconds)
+                ? <span key={label}>{label} {seconds.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}초</span>
+                : null)
+              : null}
+            <HelpTooltip label="Preview 소요 시간 도움말">서버가 이번 Preview 요청을 접수한 뒤의 시간입니다. 대기·준비·광선 추적·결과 정리를 포함합니다. 이어 실행은 이번 요청의 시간이며, 완료 결과를 재사용하면 결과를 불러온 시간이 표시됩니다.</HelpTooltip>
+          </div>
+        ) : null}
         <div className="flex items-center justify-between rounded-md border border-amber-300/70 bg-amber-50/60 px-2.5 py-2 dark:border-amber-700/60 dark:bg-amber-950/20">
           <span className="text-xs font-semibold">Leak Visualization</span>
           <Button

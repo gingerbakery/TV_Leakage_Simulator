@@ -116,6 +116,29 @@ def _trace_diagnostics(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _trace_stage_timings(context, prep_stages, diagnostics):
+    compute = diagnostics["compute"]
+    intersection = compute.get("intersection_query_wall_sec")
+    bvh = compute.get("acceleration_structure") == "bvh"
+    return {
+        "cad_scene_load": (context.get("cad_scene_load") or {}).get("elapsed_sec"),
+        "analysis_preparation": diagnostics.get("prep_sec"),
+        "bvh_preparation": prep_stages.get("bvh_prepare"),
+        "bvh_build": prep_stages.get("bvh_build", compute.get("bvh_build_sec")),
+        "intersection_queries": intersection,
+        "bvh_queries": intersection if bvh else None,
+        "cpu_fused_transport_execute": compute.get("wavefront_cpu_transport_execute_sec"),
+        "cpu_fused_transport_total": compute.get("wavefront_cpu_transport_total_sec"),
+        "cuda_resident_transport_kernel": compute.get("gpu_resident_wavefront_kernel_sec")
+        if compute.get("gpu_resident_wavefront_success_count") else None,
+        "cuda_resident_transport_total": compute.get("gpu_resident_wavefront_total_sec")
+        if compute.get("gpu_resident_wavefront_success_count") else None,
+        "ray_tracing": diagnostics.get("trace_sec"),
+        "result_preparation": diagnostics.get("post_sec"),
+        "analysis_total": diagnostics.get("total_sec"),
+    }
+
+
 class TraceResult(Protocol):
     def to_dict(self) -> dict[str, Any]: ...
 
@@ -187,8 +210,10 @@ class ApiRuntime:
         self._scene_viewer_mesh_cache: dict[str, dict[str, Any]] = {}
         self._scene_payload_cache: dict[str, dict[str, Any]] = {}
         self._scene_records: dict[str, tuple[dict[str, Any], Path]] = {}
+        self._scene_load_diagnostics: dict[str, dict[str, Any]] = {}
         self._known_scene_sources: set[Path] = set()
         self._source_display_names: dict[Path, str] = {}
+        self._original_upload_names: dict[Path, str] = {}
         self._portable_sources: dict[str, Path] = {}
         self._portable_composite_sources: dict[tuple[str, ...], Path] = {}
         self._project_exports: dict[str, tuple[Path, str, float]] = {}
@@ -273,13 +298,11 @@ class ApiRuntime:
                 self._scene_loads.pop(cache_key, None)
             load_state.event.set()
 
-        registered = self._register_scene(payload, Path(cad_path))
-        log_event("cad.scene_ready", source=Path(cad_path).name,
-                  cache="hit" if payload_was_cached else ("miss" if is_loader else "wait"),
-                  elapsed_sec=time.perf_counter() - started, **_process_memory_snapshot())
-        return registered
+        cache = "hit" if payload_was_cached else ("miss" if is_loader else "wait")
+        return self._register_loaded_scene(payload, [cad_path], started, cache)
 
     def load_composite_scene(self, cad_paths: list[str]) -> dict[str, Any]:
+        started = time.perf_counter()
         paths = [str(value).strip() for value in cad_paths if str(value).strip()]
         if not paths:
             raise ValueError("CAD file is required")
@@ -294,14 +317,16 @@ class ApiRuntime:
             if cached is not None:
                 self._scene_payload_cache[composite_key] = cached
         if cached is not None:
-            return self._register_scene(cached, Path(paths[0]))
+            return self._register_loaded_scene(cached, paths, started, "hit")
         if package_root is not None:
             payload = self._load_portable_scene(package_root)
             metadata = dict(payload.get("metadata") or {})
             metadata["source_file"] = paths[0]
             metadata["source_files"] = paths
             payload["metadata"] = metadata
-            return self._register_scene(self._cache_composite_payload(composite_key, payload), Path(paths[0]))
+            return self._register_loaded_scene(
+                self._cache_composite_payload(composite_key, payload), paths, started, "miss",
+            )
         payloads: list[dict[str, Any]] = []
         trace_meshes: list[dict[str, Any]] = []
         for path in paths:
@@ -326,7 +351,34 @@ class ApiRuntime:
             return merge_scene_meshes(resolved, component_maps, source_offsets)
 
         merged["_trace_mesh_loader"] = load_trace_mesh
-        return self._register_scene(self._cache_composite_payload(composite_key, merged), Path(paths[0]))
+        return self._register_loaded_scene(
+            self._cache_composite_payload(composite_key, merged), paths, started, "miss",
+        )
+
+    def _register_loaded_scene(self, payload, paths, started, cache):
+        registered = self._register_scene(payload, Path(paths[0]))
+        metadata = registered["metadata"]
+        load = {"cache": cache, "elapsed_sec": time.perf_counter() - started}
+        with self._state_lock:
+            sources = self._diagnostic_cad_sources(paths)
+            if metadata["scene_token"] in self._scene_records:
+                self._scene_load_diagnostics[metadata["scene_token"]] = load
+        log_event(
+            "cad.scene_ready", source=Path(paths[0]).name, cad_sources=sources,
+            scene_token=metadata["scene_token"], scene_identity=metadata["trace_scene_identity"],
+            **load,
+            import_timings_sec=metadata.get("import_timings_sec") if cache == "miss" and len(paths) == 1 else None,
+            **_process_memory_snapshot(),
+        )
+        return registered
+
+    def _diagnostic_cad_sources(self, paths):
+        sources = []
+        for path in map(Path, paths):
+            resolved = path.resolve()
+            name = self._original_upload_names.get(resolved) or self._source_display_names.get(resolved, path.name)
+            sources.append({"name": name, "stored_name": path.name})
+        return sources
 
     def _cache_composite_payload(self, key: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self._state_lock:
@@ -372,6 +424,7 @@ class ApiRuntime:
                 self._scene_identities.pop(oldest_token, None)
                 self._scene_viewer_mesh_cache.pop(oldest_token, None)
                 self._scene_records.pop(oldest_token, None)
+                self._scene_load_diagnostics.pop(oldest_token, None)
 
         response_payload = dict(payload)
         # Trace tessellation can be hundreds of MB and must never be serialized
@@ -1098,7 +1151,9 @@ class ApiRuntime:
                 )
                 temporary_path.write_bytes(content)
                 temporary_path.replace(target_path)
-            self._source_display_names[target_path.resolve()] = safe_name
+            resolved_path = target_path.resolve()
+            self._source_display_names[resolved_path] = safe_name
+            self._original_upload_names[resolved_path] = Path(raw_name).name.strip()
         return {
             "ok": True,
             "display_name": safe_name,
@@ -1119,7 +1174,8 @@ class ApiRuntime:
         validate_bsdf_request(request_payload)
         if self._trace_input_builder is build_direct_trace_input:
             validate_trace_request_before_geometry(request_payload)
-        scene_mesh, scene_identity = self._trace_scene_for_request(request_payload)
+        submitted_at = time.perf_counter()
+        scene_mesh, scene_identity, trace_context = self._trace_scene_for_request(request_payload)
         result_inputs = dict(request_payload, scene_token=scene_identity)
         resume_scope = result_inputs.pop("resume_scope", None)
         # Batch loads its Case scene again on continuation, which can issue a
@@ -1157,6 +1213,8 @@ class ApiRuntime:
             "resume_count": 0,
             "created_at": time.time(),
             "_diagnostic_request_id": request_id.get(),
+            "_diagnostic_started_at": submitted_at,
+            "_diagnostic_trace_context": trace_context,
             "_result_key": result_key,
             "_diagnostic_start_memory": _process_memory_snapshot(),
         }
@@ -1170,14 +1228,10 @@ class ApiRuntime:
             "input_fingerprint": fingerprint,
             "rays": requested_ray_count,
             "max_depth": config.get("max_depth"),
-            "compute_backend": config.get("compute_backend", "cpu"),
-            "intersection_backend": config.get("intersection_backend", "auto"),
             "observer_measurement": observer.get("measurement") if isinstance(observer, dict) else None,
-            "observer_search_mode": observer.get("search_mode") if isinstance(observer, dict) else None,
         }
         log_event("ray.submit", job_id=job_id, result_input_fingerprint=result_key, force_recompute=restart,
-                  scene_token=request_payload.get("scene_token"), scene_identity=scene_identity,
-                  **job["_diagnostic_start_memory"], **job_details)
+                  **trace_context, **job["_diagnostic_start_memory"], **job_details)
         with self._state_lock:
             if any(j["status"] in {"queued", "running"} for j in self._sensor_comparison_jobs.values()):
                 raise ValueError("광량 비교를 마치거나 중지한 후 해석하세요.")
@@ -1219,7 +1273,8 @@ class ApiRuntime:
             if resume is not None:
                 old_id = resume.job_id
                 old = self._raytrace_jobs[old_id]
-                for key in ("processed_rays", "total_rays", "progress", "elapsed_sec", "geometry_cache_hit", "preparation_elapsed_sec"):
+                for key in ("processed_rays", "total_rays", "progress", "elapsed_sec", "geometry_cache_hit",
+                            "preparation_elapsed_sec", "_diagnostic_prep_stages"):
                     if key in old:
                         job[key] = old[key]
                 job.update(status="running",phase="tracing",phase_detail="중단 지점에서 이어 계산 중",
@@ -1311,7 +1366,13 @@ class ApiRuntime:
     ) -> Optional[dict[str, Any]]:
         with self._state_lock:
             job = self._raytrace_jobs.get(job_id)
-            return dict(job) if job is not None else None
+            if job is None:
+                return None
+            snapshot = dict(job)
+            started = job.get("_diagnostic_started_at")
+            if started is not None and job["status"] in {"queued", "running"}:
+                snapshot["total_elapsed_sec"] = time.perf_counter() - started
+            return snapshot
 
     def stop_raytrace_job(self, job_id: str) -> Optional[dict[str, Any]]:
         with self._state_lock:
@@ -1332,23 +1393,34 @@ class ApiRuntime:
                 raise ValueError("광량 비교를 마치거나 중지한 후 해석하세요.")
         started = time.perf_counter()
         validate_bsdf_request(request_payload)
-        scene_mesh, scene_identity = self._trace_scene_for_request(request_payload)
+        scene_mesh, scene_identity, trace_context = self._trace_scene_for_request(request_payload)
+        prep_stages = {}
+
+        def report_timing(stage, seconds):
+            name = stage.partition(" changed_fields=")[0]
+            prep_stages[name] = prep_stages.get(name, 0.0) + seconds
+            log_event("ray.geometry_stage", stage=stage, elapsed_sec=seconds,
+                      **trace_context, **_process_memory_snapshot())
+
+        log_event("ray.direct_start", **trace_context)
         trace_input = self._build_trace_input_for_request(
             scene_mesh,
             request_payload,
             scene_identity=scene_identity,
-            report_timing=lambda stage, seconds: log_event(
-                "ray.geometry_stage", stage=stage, elapsed_sec=seconds, **_process_memory_snapshot()
-            ),
+            report_timing=report_timing,
         )
         trace_started = time.perf_counter()
         result = trace_receiver_passes(self._trace_runner, trace_input)
         post_started = time.perf_counter()
         payload = result.to_dict()
         finished = time.perf_counter()
-        log_event("ray.direct_end", prep_sec=trace_started - started,
-                  trace_sec=post_started - trace_started, post_sec=finished - post_started,
-                  total_sec=finished - started, **_trace_diagnostics(payload))
+        diagnostics = dict(
+            prep_sec=trace_started - started, trace_sec=post_started - trace_started,
+            post_sec=finished - post_started, total_sec=finished - started, **_trace_diagnostics(payload),
+        )
+        log_event("ray.direct_end", prep_stages_sec=prep_stages, run_id=payload.get("run_id"),
+                  stage_timings_sec=_trace_stage_timings(trace_context, prep_stages, diagnostics),
+                  **trace_context, **diagnostics)
         return payload
 
     def start_sensor_comparison(self, payload):
@@ -1356,7 +1428,9 @@ class ApiRuntime:
         options = ComparisonOptions(**payload.get("options", {}))
         request = json.loads(json.dumps(payload["request"], allow_nan=False))
         validate_bsdf_request(request)
-        scene = self._scene_mesh_for_request(request)
+        scene, scene_identity, trace_context = self._trace_scene_for_request(request)
+        trace_context["analysis_mode"] = "sensor_comparison"
+        trace_context["compute_backend"] = "gpu_cuda"
         job_id = uuid.uuid4().hex
         job = dict(job_id=job_id, status="queued", phase="preparing", stop_requested=False,
             input_request=json.loads(json.dumps(request,allow_nan=False)),
@@ -1381,15 +1455,16 @@ class ApiRuntime:
             started = time.perf_counter()
             prep_sec = None
             report = None
-            log_event("sensor.start", job_id=job_id, input_fingerprint=job["input_request_sha256"])
+            log_event("sensor.start", job_id=job_id, input_fingerprint=job["input_request_sha256"],
+                      **trace_context)
             try:
                 with self._state_lock:
                     job["status"] = "running"
                 trace = self._build_trace_input_for_request(
-                    scene, request, should_stop=stopped,
+                    scene, request, should_stop=stopped, scene_identity=scene_identity,
                     report_timing=lambda stage, seconds: log_event(
                         "ray.geometry_stage", job_id=job_id, stage=stage, elapsed_sec=seconds,
-                        **_process_memory_snapshot(),
+                        **trace_context, **_process_memory_snapshot(),
                     ),
                 )
                 prep_sec = time.perf_counter() - started
@@ -1412,7 +1487,7 @@ class ApiRuntime:
                           reason=summary.get("reason"), prep_sec=prep_sec, trace_sec=summary.get("runtime_sec"),
                           total_sec=time.perf_counter() - started,
                           compute_execution_state=summary.get("compute_execution_state"),
-                          failed_execution=summary.get("failed_execution"))
+                          failed_execution=summary.get("failed_execution"), **trace_context)
         threading.Thread(target=copy_context().run, args=(worker,),
                          daemon=True, name="sensor-comparison").start()
         return self.sensor_comparison_status(job_id)
@@ -1515,19 +1590,48 @@ class ApiRuntime:
     ) -> dict[str, Any]:
         return self._trace_scene_for_request(request_payload)[0]
 
-    def _trace_scene_for_request(self, request_payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    def _trace_scene_for_request(self, request_payload: dict[str, Any]) -> tuple[dict[str, Any], str, dict[str, Any]]:
         scene_token = str(request_payload.get("scene_token") or "")
+        geometry_mode = "preview" if request_payload.get("geometry_mode") == "preview" else "precision"
+        scope = request_payload.get("resume_scope")
+        scope = scope if isinstance(scope, str) else ""
+        observer = request_payload.get("observer_probe")
+        config = request_payload.get("config")
+        if not isinstance(config, dict):
+            config = {}
+        analysis_mode = "precision"
+        if scope.startswith("preview:") or geometry_mode == "preview":
+            analysis_mode = "preview"
+        elif scope.startswith("batch:"):
+            analysis_mode = "batch_precision"
         with self._state_lock:
-            if request_payload.get("geometry_mode") == "preview":
+            if geometry_mode == "preview":
                 scene_mesh = self._scene_viewer_mesh_cache.get(scene_token)
             else:
                 scene_mesh = self._scene_mesh_cache.get(scene_token)
             identity = self._scene_identities.get(scene_token, scene_token)
+            record = self._scene_records.get(scene_token)
+            load = self._scene_load_diagnostics.get(scene_token)
+            sources = []
+            if record is not None:
+                payload, source = record
+                paths = (payload.get("metadata") or {}).get("source_files")
+                sources = self._diagnostic_cad_sources(paths or [source])
         if scene_mesh is None:
             raise ValueError(
                 "CAD scene cache expired. Reload the CAD model and run again"
             )
-        return scene_mesh, identity
+        return scene_mesh, identity, {
+            "scene_token": scene_token,
+            "scene_identity": identity,
+            "cad_sources": sources,
+            "cad_scene_load": load,
+            "analysis_mode": analysis_mode,
+            "geometry_mode": geometry_mode,
+            "compute_backend": config.get("compute_backend", "cpu"),
+            "intersection_backend": config.get("intersection_backend", "auto"),
+            "observer_search_mode": observer.get("search_mode") if isinstance(observer, dict) else None,
+        }
 
     def _trace_geometry_cache_key(
         self,
@@ -1937,6 +2041,9 @@ class ApiRuntime:
                 previous_status = job.get("status")
                 job.update(updates)
                 if job.get("status") in {"completed", "cancelled", "failed"} and previous_status != job.get("status"):
+                    started = job.get("_diagnostic_started_at")
+                    if started is not None:
+                        job["total_elapsed_sec"] = time.perf_counter() - started
                     terminal = dict(job)
         if terminal is not None:
             trace_sec = terminal.get("trace_elapsed_sec")
@@ -1948,6 +2055,7 @@ class ApiRuntime:
             rss = memory.get("rss_bytes")
             initial_commit = initial_memory.get("private_commit_bytes")
             commit = memory.get("private_commit_bytes")
+            result = terminal.get("result") or {}
             diagnostics = {
                 "result_reused_from_job_id": reused_from,
                 "result_cache_decision": terminal.get("_result_cache_decision"),
@@ -1966,18 +2074,22 @@ class ApiRuntime:
                 "trace_sec": trace_sec,
                 "trace_segment_sec": max(0., trace_sec - (baseline or 0.)) if trace_sec is not None else None,
                 "post_sec": terminal.get("post_elapsed_sec"),
-                "total_sec": max(0., time.time() - terminal["created_at"]) if "created_at" in terminal else None,
+                "total_sec": terminal.get("total_elapsed_sec"),
+                "prep_stages_sec": terminal.get("_diagnostic_prep_stages", {}),
+                "run_id": result.get("run_id"),
                 "resumed_from_job_id": terminal.get("resumed_from_job_id"),
                 **memory,
                 "geometry_cache_hit": terminal.get("geometry_cache_hit"),
-                **_trace_diagnostics({} if reused_from else terminal.get("result") or {}),
+                **_trace_diagnostics({} if reused_from else result),
             }
+            trace_context = terminal.get("_diagnostic_trace_context", {})
             log_event("ray.end", job_id=job_id, request_id=terminal.get("_diagnostic_request_id"),
                       status=terminal.get("status"), phase=terminal.get("phase"),
                       processed_rays=terminal.get("processed_rays"), total_rays=terminal.get("total_rays"),
                       stopped_early=terminal.get("stopped_early"), error=terminal.get("error"),
                       trace_timing_scope="cumulative_active" if terminal.get("resumed_from_job_id") else "job",
-                      **diagnostics)
+                      stage_timings_sec=_trace_stage_timings(trace_context, diagnostics["prep_stages_sec"], diagnostics),
+                      **trace_context, **diagnostics)
             print("[RAY] job end | {} | status={} phase={} | processed={}/{} progress={:.1%} | stop_requested={} | {} | diagnostics={}".format(
                 job_id, terminal.get("status"), terminal.get("phase"),
                 terminal.get("processed_rays", 0), terminal.get("total_rays", 0), terminal.get("progress", 0),
@@ -2026,6 +2138,7 @@ class ApiRuntime:
             if session is None or not session.cancelled:
                 self._update_raytrace_job(session.job_id if session else job_id, **updates)
         preparation_started_at = trace_started_at = post_started = None
+        prep_stages = {}
 
         def interrupted_timings():
             now = time.perf_counter()
@@ -2048,8 +2161,8 @@ class ApiRuntime:
                 cache_fields["_trace_mesh_cache"] = "available" if name == "trace_mesh_available" else "resolved_or_waited"
             elif name == "previous_worker_release_wait":
                 cache_fields["_previous_worker_wait_sec"] = seconds
-            if cache_fields:
-                update_job(**cache_fields)
+            prep_stages[name] = prep_stages.get(name, 0.0) + seconds
+            update_job(_diagnostic_prep_stages=dict(prep_stages), **cache_fields)
             log_event("ray.geometry_stage", job_id=job_id, stage=stage, elapsed_sec=seconds,
                       **{key.removeprefix("_"): value for key, value in cache_fields.items()}, **snapshot)
             memory = json.dumps(snapshot, separators=(",", ":"))

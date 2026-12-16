@@ -354,6 +354,9 @@ interface RayTraceJobProgress {
   stopped_early?: boolean
   geometry_cache_hit?: boolean
   preparation_elapsed_sec?: number
+  trace_elapsed_sec?: number
+  post_elapsed_sec?: number
+  total_elapsed_sec?: number
 }
 
 export interface QueuedRayTraceJob extends RayTraceJobProgress {

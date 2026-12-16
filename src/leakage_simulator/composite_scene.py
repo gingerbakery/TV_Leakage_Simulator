@@ -108,7 +108,10 @@ def merge_scene_payloads(
     # Mesh sequences can reference a live TriangleMesh with uncopyable locks.
     # Rebuild geometry below and let the runtime supply the composite trace
     # loader; neither the original meshes nor their loaders belong in this copy.
-    replaced_keys = {"mesh", "components", "objects", "metadata", "_trace_mesh", "_trace_mesh_loader"}
+    replaced_keys = {
+        "mesh", "components", "objects", "metadata", "_trace_mesh", "_trace_mesh_loader",
+        "_registered_meshes", "_verified_scene_identity",
+    }
     merged = {
         key: deepcopy(value)
         for key, value in payloads[0].items()
