@@ -97,7 +97,7 @@ class RayTracerRT2AOcclusionTests(unittest.TestCase):
         add_xy_rectangle(mesh, -20, -20, 20, 20, 25)
         trace = build_input(mesh, ray_count=200, gaussian_sigma_deg=12.0)
         wide = replace(trace.receivers[0], receiver_id="wide", acceptance_angle_deg=30)
-        narrow = replace(wide, receiver_id="narrow", acceptance_angle_deg=10)
+        narrow = replace(wide, receiver_id="narrow", acceptance_angle_deg=10, resolution=(19, 7))
         blocked = replace(wide, receiver_id="blocked", center=(0, 0, 30))
         disabled = replace(wide, receiver_id="disabled", enabled=False)
         trace.receivers = [wide, narrow, blocked, disabled]
@@ -116,6 +116,7 @@ class RayTracerRT2AOcclusionTests(unittest.TestCase):
             reference_grid = standalone.receiver_grids[0]
             self.assertEqual(grid.hit_count, reference_grid.hit_count)
             self.assertEqual(grid.flux_lumen, reference_grid.flux_lumen)
+            self.assertEqual(grid.flux_squared_lumen2_grid, reference_grid.flux_squared_lumen2_grid)
             self.assertAlmostEqual(grid.flux_squared_lumen2, reference_grid.flux_squared_lumen2, places=14)
             self.assertEqual(result.metrics[receiver.receiver_id]["error_estimate_sample_count"], 200)
         self.assertGreater(result.receiver_grids[0].hit_count, result.receiver_grids[1].hit_count)
@@ -127,11 +128,12 @@ class RayTracerRT2AOcclusionTests(unittest.TestCase):
         add_xy_rectangle(mesh, -20, -20, 20, 20, 25)
         trace = build_input(mesh, ray_count=100, gaussian_sigma_deg=12.0)
         wide = replace(trace.receivers[0], receiver_id="wide", acceptance_angle_deg=30)
-        narrow = replace(wide, receiver_id="narrow", acceptance_angle_deg=10)
-        trace.receivers = [narrow, wide]
+        narrow = replace(wide, receiver_id="narrow", acceptance_angle_deg=10, resolution=(17, 9))
+        finer = replace(wide, receiver_id="finer", resolution=(24, 24))
+        trace.receivers = [narrow, wide, finer]
         trace.config.store_ray_paths = False
         self.assertEqual(requested_receiver_pass_count({
-            "receivers": [narrow.to_dict(), wide.to_dict()],
+            "receivers": [receiver.to_dict() for receiver in trace.receivers],
         }), 1)
         with patch.dict(os.environ, {"LEAKAGE_CPU_TRANSPORT": "fused"}):
             result = trace_receiver_passes(run_direct_ray_trace, trace)
@@ -144,6 +146,8 @@ class RayTracerRT2AOcclusionTests(unittest.TestCase):
         )
         self.assertGreater(result.receiver_grids[1].hit_count, result.receiver_grids[0].hit_count)
         self.assertGreater(result.receiver_grids[0].hit_count, 0)
+        self.assertEqual(result.receiver_grids[2].hit_count, result.receiver_grids[1].hit_count)
+        self.assertAlmostEqual(result.metrics["finer"]["total_flux_lumen"], result.metrics["wide"]["total_flux_lumen"])
 
     def test_reflected_arrivals_are_filtered_by_each_angle(self):
         mesh = TriangleMesh()
@@ -153,7 +157,7 @@ class RayTracerRT2AOcclusionTests(unittest.TestCase):
         trace.optical_profiles = [OpticalProfile(profile_id="mirror", reflectance=1, scatter_model="specular")]
         trace.optical_assignments = [OpticalAssignment("mirror", "part", 10, "mirror")]
         wide = replace(trace.receivers[0], receiver_id="wide", normal=(0, 0, 1), acceptance_angle_deg=30)
-        trace.receivers = [wide, replace(wide, receiver_id="narrow", acceptance_angle_deg=10)]
+        trace.receivers = [wide, replace(wide, receiver_id="narrow", acceptance_angle_deg=10, resolution=(19, 7))]
 
         result = trace_receiver_passes(partial(run_direct_ray_trace, intersection_dispatch="scalar"), trace)
 

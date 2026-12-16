@@ -359,6 +359,10 @@ describe('workspace store', () => {
     actions.addCadCase({ path: 'preview.step', displayName: 'preview.step' })
     const caseId = store.getState().activeCadCaseId!
     const result = createRayTraceResultFixture()
+    actions.setRayTraceConfig({
+      ...store.getState().rayTraceConfig,
+      apply_preview_blockers: false,
+    })
     const preview = structuredClone(
       store.getState().cadCases[0].leakPreviewState!,
     )

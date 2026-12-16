@@ -206,12 +206,12 @@ class ReceiverFrame:
     columns: int
     rows: int
     roi_boxes: tuple = ()
-    angle_measurements: tuple[_ReceiverAngleMeasurement, ...] = ()
+    shared_measurements: tuple[_SharedReceiverMeasurement, ...] = ()
 
 
 @dataclass(slots=True)
-class _ReceiverAngleMeasurement:
-    minimum_cosine: float
+class _SharedReceiverMeasurement:
+    frame: ReceiverFrame
     grid: ReceiverGrid
     contribution: Dict
     flux: np.ndarray = field(init=False)
@@ -221,14 +221,29 @@ class _ReceiverAngleMeasurement:
         self.flux = np.zeros_like(self.grid.flux_lumen, dtype=np.float64)
         self.squared_flux = np.zeros_like(self.flux)
 
-    def record(self, row, column, power, depth, ray_kind):
+    def record(self, arrival, power, depth, ray_kind):
+        cosine, u, v, scale = arrival
+        frame = self.frame
+        if cosine < frame.minimum_acceptance_cosine:
+            return
+        row = receiver_bin_index(v, frame.half_height, frame.inverse_height, frame.rows, scale)
+        column = receiver_bin_index(u, frame.half_width, frame.inverse_width, frame.columns, scale)
         self.flux[row, column] += power
         self.squared_flux[row, column] += power**2
         self.grid.hit_count += 1
         self.grid.flux_squared_lumen2 += power**2
         self._add_contribution(1, power, depth, ray_kind)
 
-    def record_batch(self, rows, columns, powers, depth, ray_kinds):
+    def record_batch(self, arrivals, powers, depth, ray_kinds):
+        frame = self.frame
+        accepted = arrivals[:, 0] >= frame.minimum_acceptance_cosine
+        if not np.any(accepted):
+            return
+        _, u, v, scale = arrivals[accepted].T
+        rows = receiver_bin_indices(v, frame.half_height, frame.inverse_height, frame.rows, scale)
+        columns = receiver_bin_indices(u, frame.half_width, frame.inverse_width, frame.columns, scale)
+        powers = powers[accepted]
+        ray_kinds = ray_kinds[accepted]
         squared_powers = powers**2
         np.add.at(self.flux, (rows, columns), powers)
         np.add.at(self.squared_flux, (rows, columns), squared_powers)
@@ -269,7 +284,8 @@ class ReceiverHitCandidate:
     receiver_id: str
     depth: int
     ray_kind: str
-    angle_measurements: tuple[_ReceiverAngleMeasurement, ...] = ()
+    shared_measurements: tuple[_SharedReceiverMeasurement, ...] = ()
+    shared_arrival: Optional[tuple[float, float, float, float]] = None
 
     def to_ray_hit(self) -> RayHit:
         return RayHit(
@@ -299,6 +315,7 @@ class _ReceiverHitBatch:
     columns: np.ndarray
     received_power_lumen: np.ndarray
     points: np.ndarray
+    shared_arrivals: Optional[np.ndarray] = None
 
     def __len__(self) -> int:
         return len(self.distances_mm)
@@ -2108,7 +2125,7 @@ def _shared_receiver_paths(paths, frame, measurements, limit):
         )
         cosine = max(0.0, -vec_dot(direction, frame.normal))
         for key, measurement in measurements.items():
-            if cosine >= measurement.minimum_cosine:
+            if cosine >= measurement.frame.minimum_acceptance_cosine:
                 accepted_paths[key].append(path)
     samples = []
     for index in range(max(map(len, accepted_paths.values()), default=0)):
@@ -2514,7 +2531,7 @@ def run_direct_ray_trace(
     )
     all_receiver_frames = [_build_receiver_frame(receiver) for receiver in trace_input.receivers if receiver.enabled]
     receiver_frames = all_receiver_frames
-    angle_measurements = {}
+    shared_measurements = {}
     if trace_input.share_receiver_plane:
         widest_frame = min(all_receiver_frames, key=lambda frame: frame.minimum_acceptance_cosine)
         receiver_frames = [widest_frame]
@@ -2616,11 +2633,11 @@ def run_direct_ray_trace(
             if frame is widest_frame:
                 continue
             receiver_id = frame.receiver.receiver_id
-            angle_measurements[receiver_id] = _ReceiverAngleMeasurement(
-                frame.minimum_acceptance_cosine, receiver_grids.pop(receiver_id),
+            shared_measurements[receiver_id] = _SharedReceiverMeasurement(
+                frame, receiver_grids.pop(receiver_id),
                 _empty_receiver_contribution(receiver_id),
             )
-        widest_frame.angle_measurements = tuple(angle_measurements.values())
+        widest_frame.shared_measurements = tuple(shared_measurements.values())
     escape_collector = None
     if trace_input.escape_collection is not None:
         from .escape_collection import EscapeCollector
@@ -2750,7 +2767,7 @@ def run_direct_ray_trace(
             bounce_sampling_stats.record_fallback("requires_counter_rng_v2")
     gpu_resident_eligible = bool(
         gpu_compute_requested
-        and not angle_measurements
+        and not shared_measurements
         and intersection_provider == "gpu_cuda"
         and selected_wavefront_pipeline == "soa_event_tape"
         and wavefront_rng == "counter_rng_v2"
@@ -2812,13 +2829,13 @@ def run_direct_ray_trace(
         _flush_retained_ordered_summary(trace_input.mesh, trace_input.config,
             receiver_frames, receiver_grids, optical_summary, reflection_summary,
             contribution_summary, resolved_optical_by_face, stored_paths, wavefront_reducer_stats)
-        for measurement in angle_measurements.values():
+        for measurement in shared_measurements.values():
             measurement.materialize()
-        snapshot_by_id = receiver_grids | {key: value.grid for key, value in angle_measurements.items()}
+        snapshot_by_id = receiver_grids | {key: value.grid for key, value in shared_measurements.items()}
         snapshot_grids = copy.deepcopy([snapshot_by_id[r.receiver_id] for r in trace_input.receivers if r.enabled])
         snapshot_contributions = copy.deepcopy(contribution_summary)
         snapshot_contributions.receivers.update({
-            key: copy.deepcopy(value.contribution) for key, value in angle_measurements.items()
+            key: copy.deepcopy(value.contribution) for key, value in shared_measurements.items()
         })
         if not contributions_finalized:
             _finalize_surface_contributions(snapshot_contributions)
@@ -2862,8 +2879,8 @@ def run_direct_ray_trace(
             stopped_early=True, requested_ray_count=expected_ray_count, monte_carlo_contract=monte_carlo_contract,
             resume_contract="live_primary_boundary_v1", pause_count=pause_count+1)
         snapshot_paths = _shared_receiver_paths(
-            stored_paths, receiver_frames[0], angle_measurements, trace_input.config.max_stored_paths,
-        ) if angle_measurements else stored_paths
+            stored_paths, receiver_frames[0], shared_measurements, trace_input.config.max_stored_paths,
+        ) if shared_measurements else stored_paths
         snapshot = RayTraceResult(run_id=fresh_run_id("rt-pause"),config=copy.deepcopy(trace_input.config),
             emitters=copy.deepcopy(trace_input.emitters),receivers=copy.deepcopy(trace_input.receivers),
             optical_profiles=[copy.copy(profile) for profile in trace_input.optical_profiles],receiver_grids=snapshot_grids,
@@ -3644,15 +3661,15 @@ def run_direct_ray_trace(
     if progress_callback is not None:
         progress_callback(total_rays, expected_ray_count)
     _finalize_surface_contributions(contribution_summary)
-    for key, measurement in angle_measurements.items():
+    for key, measurement in shared_measurements.items():
         measurement.materialize()
         receiver_grids[key] = measurement.grid
-    if angle_measurements:
+    if shared_measurements:
         stored_paths = _shared_receiver_paths(
-            stored_paths, receiver_frames[0], angle_measurements, trace_input.config.max_stored_paths,
+            stored_paths, receiver_frames[0], shared_measurements, trace_input.config.max_stored_paths,
         )
     contribution_summary.receivers.update({
-        key: value.contribution for key, value in angle_measurements.items()
+        key: value.contribution for key, value in shared_measurements.items()
     })
     contributions_finalized = True
     grids = [receiver_grids[receiver.receiver_id] for receiver in trace_input.receivers if receiver.enabled]
@@ -3720,7 +3737,7 @@ def run_direct_ray_trace(
     from .observer_path_validation import validate_receiver_evidence
     metrics["_performance_summary"] = {
         "observer_receiver_validation": validate_receiver_evidence(
-            trace_input, all_receiver_frames if angle_measurements else receiver_frames,
+            trace_input, all_receiver_frames if shared_measurements else receiver_frames,
             receiver_grids, resolved_optical_by_face, metrics.get("_termination_summary"),
         ),
         "resume_contract": ("live_preview_radiance_v1" if resumable_observer else "live_primary_boundary_v1")
@@ -4917,6 +4934,11 @@ def _find_first_receiver_hits_numeric(
         (ray_count if include_points else 0, 3),
         dtype=np.float64,
     )
+    # Each shared arrival carries cosine, local U/V, and binning roundoff scale.
+    shared_arrivals = (
+        np.zeros((ray_count, 4), dtype=np.float64)
+        if any(frame.shared_measurements for frame in receivers) else None
+    )
 
     origin_x = origins[:, 0]
     origin_y = origins[:, 1]
@@ -5004,6 +5026,11 @@ def _find_first_receiver_hits_numeric(
         # off-axis incident flux low. Keep acceptance_cosine only as the
         # configured angular gate above.
         best_received_power[candidate_indices] = powers_lumen[candidate_indices]
+        if shared_arrivals is not None:
+            shared_arrivals[candidate_indices, 0] = acceptance_cosine
+            shared_arrivals[candidate_indices, 1] = u_values
+            shared_arrivals[candidate_indices, 2] = v_values
+            shared_arrivals[candidate_indices, 3] = coordinate_scale
         if include_points:
             best_points[candidate_indices, 0] = point_x
             best_points[candidate_indices, 1] = point_y
@@ -5016,6 +5043,7 @@ def _find_first_receiver_hits_numeric(
         columns=best_column,
         received_power_lumen=best_received_power,
         points=best_points,
+        shared_arrivals=shared_arrivals,
     )
 
 
@@ -5058,11 +5086,8 @@ def _find_first_receiver_hits_batch(
             receiver_id=receiver.receiver_id,
             depth=depth,
             ray_kind=ray_kinds[int(index)],
-            angle_measurements=tuple(
-                measurement for measurement in receiver_frame.angle_measurements
-                if max(0.0, -vec_dot(directions[index], receiver_frame.normal))
-                >= measurement.minimum_cosine
-            ),
+            shared_measurements=receiver_frame.shared_measurements,
+            shared_arrival=tuple(result.shared_arrivals[index]) if result.shared_arrivals is not None else None,
         )
     return candidates, result.distances_mm
 
@@ -7896,7 +7921,7 @@ def _try_fused_cpu_transport(
         execution = native_cpu_transport.trace_native_cpu_transport(
             mesh, origins, directions, powers, source_faces, reflection_seeds,
             tables, receivers, config, include_paths=include_paths,
-            capture_receiver_angles=any(frame.angle_measurements for frame in receivers),
+            capture_receiver_arrivals=any(frame.shared_measurements for frame in receivers),
             importance_fraction=(
                 config.bounce_receiver_importance_fraction
                 if bounce_sampling_enabled else 0.0
@@ -8112,17 +8137,17 @@ def _trace_multi_bounce_wavefront_soa_batch(
     if event_budget_exceeded:
         return trace_subranges((ray_count + 1) // 2)
     if native_execution is not None:
-        if len(native_execution.receiver_incidence_cosines):
+        if len(native_execution.receiver_arrivals):
             tape = native_execution.tape
             detected = tape.terminal_kind_codes == TAPE_TERMINAL_RECEIVER
-            for measurement in receivers[0].angle_measurements:
-                accepted = detected & (native_execution.receiver_incidence_cosines >= measurement.minimum_cosine)
-                for depth in np.unique(tape.terminal_depths[accepted]):
-                    selected = accepted & (tape.terminal_depths == depth)
+            for depth in np.unique(tape.terminal_depths[detected]):
+                selected = detected & (tape.terminal_depths == depth)
+                arrivals = native_execution.receiver_arrivals[selected]
+                powers = tape.terminal_received_power_lumen[selected]
+                ray_kinds = tape.terminal_ray_kind_codes[selected]
+                for measurement in receivers[0].shared_measurements:
                     measurement.record_batch(
-                        tape.terminal_rows[selected], tape.terminal_columns[selected],
-                        tape.terminal_received_power_lumen[selected], int(depth),
-                        tape.terminal_ray_kind_codes[selected],
+                        arrivals, powers, int(depth), ray_kinds,
                     )
         return _commit_wavefront_event_tape(
             native_execution.tape, mesh, config, receivers, receiver_grids,
@@ -8526,19 +8551,12 @@ def _trace_multi_bounce_wavefront_soa_batch(
         if len(receiver_rows):
             receiver_slots = active.primary_slots[receiver_rows]
             receiver_indices = receiver_batch.receiver_indices[receiver_rows]
-            if len(receivers) == 1 and receivers[0].angle_measurements:
-                frame = receivers[0]
-                x, y, z = active.directions[receiver_rows].T
-                nx, ny, nz = frame.normal
-                cosines = np.maximum(0.0, -(x * nx + y * ny + z * nz))
-                for measurement in frame.angle_measurements:
-                    accepted = receiver_rows[cosines >= measurement.minimum_cosine]
-                    if len(accepted):
-                        measurement.record_batch(
-                            receiver_batch.rows[accepted], receiver_batch.columns[accepted],
-                            receiver_batch.received_power_lumen[accepted], depth,
-                            active.ray_kind_codes[accepted],
-                        )
+            if receiver_batch.shared_arrivals is not None:
+                arrivals = receiver_batch.shared_arrivals[receiver_rows]
+                powers = receiver_batch.received_power_lumen[receiver_rows]
+                ray_kinds = active.ray_kind_codes[receiver_rows]
+                for measurement in receivers[0].shared_measurements:
+                    measurement.record_batch(arrivals, powers, depth, ray_kinds)
             tape_builder.set_receiver_terminals(
                 primary_slots=receiver_slots,
                 depth=depth,
@@ -10419,10 +10437,8 @@ def _find_first_receiver_hit(
             receiver_id=receiver.receiver_id,
             depth=depth,
             ray_kind=ray_kind,
-            angle_measurements=tuple(
-                measurement for measurement in frame.angle_measurements
-                if cos_accept >= measurement.minimum_cosine
-            ),
+            shared_measurements=frame.shared_measurements,
+            shared_arrival=(cos_accept, u, v, coordinate_scale) if frame.shared_measurements else None,
         )
 
     return best_candidate
@@ -10430,9 +10446,10 @@ def _find_first_receiver_hit(
 
 def _record_receiver_hit(candidate: ReceiverHitCandidate) -> None:
     _record_receiver_grid_hit(candidate.grid, candidate.row, candidate.column, candidate.received_power_lumen)
-    for measurement in candidate.angle_measurements:
-        measurement.record(candidate.row, candidate.column, candidate.received_power_lumen,
-                           candidate.depth, candidate.ray_kind)
+    if candidate.shared_arrival is not None:
+        for measurement in candidate.shared_measurements:
+            measurement.record(candidate.shared_arrival, candidate.received_power_lumen,
+                               candidate.depth, candidate.ray_kind)
 
 
 def _record_receiver_grid_hit(grid: ReceiverGrid, row: int, column: int, power: float) -> None:

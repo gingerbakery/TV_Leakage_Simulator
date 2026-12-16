@@ -18,6 +18,7 @@ type NumberInputProps = Omit<
    * the user is actively typing - only applied to what's shown when the
    * field isn't focused and to the value committed on blur/Enter/arrow. */
   decimals?: number
+  groupThousands?: boolean
   /** Keep edits local until blur/Enter; empty drafts and Escape retain value. */
   commitOnBlur?: boolean
 }
@@ -30,15 +31,16 @@ function roundToDecimals(value: number, decimals?: number): number {
   return Math.round(value * factor) / factor
 }
 
-function formatNumber(value: number, decimals?: number): string {
+function formatNumber(value: number, decimals?: number, groupThousands = false): string {
   if (!Number.isFinite(value)) return '0'
+  if (groupThousands && Number.isInteger(value)) return value.toLocaleString('en-US')
   return decimals === undefined
     ? String(value)
     : roundToDecimals(value, decimals).toFixed(decimals)
 }
 
-function parseDraft(value: string): number | null {
-  const trimmed = value.trim()
+function parseDraft(value: string, groupThousands = false): number | null {
+  const trimmed = (groupThousands ? value.replaceAll(',', '') : value).trim()
   if (incompleteNumbers.has(trimmed)) return null
   const parsed = Number(trimmed)
   return Number.isFinite(parsed) ? parsed : null
@@ -51,30 +53,31 @@ function NumberInput({
   max,
   step = 'any',
   decimals,
+  groupThousands = false,
   commitOnBlur = false,
   onBlur,
   onFocus,
   onKeyDown,
   ...props
 }: NumberInputProps) {
-  const [draft, setDraft] = useState(() => formatNumber(value, decimals))
+  const [draft, setDraft] = useState(() => formatNumber(value, decimals, groupThousands))
   const focusedRef = useRef(false)
 
   useEffect(() => {
     if (!focusedRef.current) {
-      setDraft(formatNumber(value, decimals))
+      setDraft(formatNumber(value, decimals, groupThousands))
     }
-  }, [value, decimals])
+  }, [value, decimals, groupThousands])
 
   const commitDraft = () => {
-    const parsed = parseDraft(draft)
+    const parsed = parseDraft(draft, groupThousands)
     let nextValue = roundToDecimals(parsed ?? (commitOnBlur ? value : 0), decimals)
     if (commitOnBlur) {
       if (typeof min === 'number') nextValue = Math.max(min, nextValue)
       if (typeof max === 'number') nextValue = Math.min(max, nextValue)
     }
     if (!commitOnBlur || nextValue !== value) onValueChange(nextValue)
-    setDraft(formatNumber(nextValue, decimals))
+    setDraft(formatNumber(nextValue, decimals, groupThousands))
   }
 
   const handleFocus = (event: FocusEvent<HTMLInputElement>) => {
@@ -95,10 +98,10 @@ function NumberInput({
     } else if (event.key === 'Escape' && commitOnBlur) {
       event.preventDefault()
       event.stopPropagation()
-      setDraft(formatNumber(value, decimals))
+      setDraft(formatNumber(value, decimals, groupThousands))
     } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       event.preventDefault()
-      const parsed = parseDraft(draft) ?? value
+      const parsed = parseDraft(draft, groupThousands) ?? value
       const increment = typeof step === 'number' ? step : 1
       const direction = event.key === 'ArrowUp' ? 1 : -1
       let nextValue = parsed + increment * direction
@@ -106,7 +109,7 @@ function NumberInput({
       if (typeof max === 'number') nextValue = Math.min(max, nextValue)
       nextValue = roundToDecimals(nextValue, decimals)
       if (!commitOnBlur) onValueChange(nextValue)
-      setDraft(formatNumber(nextValue, decimals))
+      setDraft(formatNumber(nextValue, decimals, groupThousands))
     }
     onKeyDown?.(event)
   }
@@ -120,14 +123,14 @@ function NumberInput({
       value={draft}
       aria-valuemin={typeof min === 'number' ? min : undefined}
       aria-valuemax={typeof max === 'number' ? max : undefined}
-      aria-valuenow={parseDraft(draft) ?? undefined}
+      aria-valuenow={parseDraft(draft, groupThousands) ?? undefined}
       onFocus={handleFocus}
       onBlur={handleBlur}
       onKeyDown={handleKeyDown}
       onChange={(event) => {
         const nextDraft = event.currentTarget.value
         setDraft(nextDraft)
-        const parsed = parseDraft(nextDraft)
+        const parsed = parseDraft(nextDraft, groupThousands)
         if (parsed !== null && !commitOnBlur) {
           onValueChange(parsed)
         }

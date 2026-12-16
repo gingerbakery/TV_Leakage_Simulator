@@ -101,7 +101,7 @@ class ApiResumeTests(TestCase):
             result.receivers = result.receivers[:self.receiver_count]
             if self.add_shared_angle:
                 result.receivers.append(replace(
-                    result.receivers[0], receiver_id="shared_narrow", acceptance_angle_deg=10,
+                    result.receivers[0], receiver_id="shared_narrow", acceptance_angle_deg=10, resolution=(2, 3),
                 ))
             result.config.seed=payload.get("config",{}).get("seed",42)
             return result
@@ -176,7 +176,7 @@ class ApiResumeTests(TestCase):
         self.receiver_count = 2
         self.add_shared_angle = True
         wide, opposite = receivers()[:2]
-        narrow = replace(wide, receiver_id="shared_narrow", acceptance_angle_deg=10)
+        narrow = replace(wide, receiver_id="shared_narrow", acceptance_angle_deg=10, resolution=(2, 3))
         self.payload["receivers"] = [receiver.to_dict() for receiver in (wide, opposite, narrow)]
         paused = self.pause_first()
         self.assertEqual(paused["total_rays"], 160)

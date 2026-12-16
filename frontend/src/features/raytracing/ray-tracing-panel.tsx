@@ -50,6 +50,7 @@ import { Button } from '@/components/ui/button'
 import { NumberInput } from '@/components/ui/number-input'
 import { cn } from '@/lib/utils'
 import {
+  defaultRayTraceConfig,
   maxReflectionDepth,
   snapshotCadCasesForRayTrace,
   useWorkspaceStore,
@@ -117,6 +118,7 @@ const currentViewDefaultDistanceMm = 30
 const inputClassName =
   'h-8 w-full rounded-lg border border-input bg-background px-2.5 text-base outline-none focus:border-primary focus:ring-2 focus:ring-primary/20'
 const fieldLabelClassName = 'space-y-1 text-sm font-medium'
+const runOptionFieldClassName = `grid content-start ${fieldLabelClassName}`
 
 function sceneCenter(scene: ScenePayload | undefined): Vec3 {
   if (!scene || scene.components.length === 0) return [0, 0, 0]
@@ -153,6 +155,7 @@ function NumberField({
   max,
   step = 'any',
   decimals,
+  groupThousands,
   disabled = false,
   description,
   className = '',
@@ -166,6 +169,7 @@ function NumberField({
   max?: number
   step?: number | 'any'
   decimals?: number
+  groupThousands?: boolean
   disabled?: boolean
   description?: string
   className?: string
@@ -187,9 +191,43 @@ function NumberField({
         max={max}
         step={step}
         decimals={decimals}
+        groupThousands={groupThousands}
         disabled={disabled}
         onValueChange={onChange}
       />
+    </label>
+  )
+}
+
+function RunOptionCheckbox({
+  label,
+  help,
+  checked,
+  disabled,
+  status,
+  onChange,
+}: {
+  label: string
+  help: string
+  checked: boolean
+  disabled: boolean
+  status?: string
+  onChange(checked: boolean): void
+}) {
+  return (
+    <label className="flex min-h-8 items-center gap-2 rounded-lg border border-input bg-background px-2.5 text-sm font-medium">
+      <input
+        type="checkbox"
+        aria-label={label}
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.currentTarget.checked)}
+      />
+      <span className="flex items-center gap-1.5">
+        {label}
+        <HelpTooltip label={`${label} 도움말`}>{help}</HelpTooltip>
+      </span>
+      {status ? <span className="ml-auto shrink-0 text-xs text-muted-foreground">{status}</span> : null}
     </label>
   )
 }
@@ -278,7 +316,7 @@ function EmitterDialog({
   const [power, setPower] = useState(1)
   const [powerDensity, setPowerDensity] = useState(100)
   const [luminanceNit, setLuminanceNit] = useState(500)
-  const [rayCount, setRayCount] = useState(10_000)
+  const [rayCount, setRayCount] = useState(defaultRayTraceConfig.ray_count)
   const [distribution, setDistribution] =
     useState<EmitterDistribution>('lambertian')
   const [sigma, setSigma] = useState(12)
@@ -334,7 +372,7 @@ function EmitterDialog({
     setRayCount(
       group
         ? group.reduce((sum, emitter) => sum + emitter.ray_count, 0)
-        : initialEmitter?.ray_count ?? 10_000,
+        : initialEmitter?.ray_count ?? defaultRayTraceConfig.ray_count,
     )
     setDistribution(
       initialEmitter?.direction_distribution ?? 'lambertian',
@@ -1953,7 +1991,7 @@ export function RayTracingPanel({
   const enabledEmitterCount = emitters.filter(
     (emitter) => emitter.enabled,
   ).length
-  const runOptionEmitterRayCount = emitters[0]?.ray_count ?? 10_000
+  const runOptionEmitterRayCount = emitters[0]?.ray_count ?? config.ray_count
   const enabledEmitterRayCount = emitters
     .filter((emitter) => emitter.enabled)
     .reduce(
@@ -2626,8 +2664,8 @@ export function RayTracingPanel({
               빛을 받아 hit을 집계하는 수광면입니다. Datum plane은 좌표를
               직접 입력해 배치하고, Current view는 지금 3D Viewer 카메라가
               보고 있는 화면을 그대로 Receiver로 등록합니다. Acceptance
-              각도 안으로 들어오는 ray만 hit으로 집계됩니다. 수광면의 위치·방향·크기·
-              해상도가 같으면 한 번 추적하고 수용각별로 집계합니다. 다른 수광면과
+              각도 안으로 들어오는 ray만 hit으로 집계됩니다. 수광면의 위치·방향·크기가
+              같으면 한 번 추적하고 수용각과 해상도별로 집계합니다. 다른 수광면과
               Receiver Diagnostics는 각각 추적합니다.
             </HelpTooltip>
           </div>
@@ -2756,12 +2794,22 @@ export function RayTracingPanel({
               Ray 수, 최대 반사 횟수, Blocker 적용을 먼저 확인하세요.
             </HelpTooltip>
           </summary>
-          <div className="space-y-2.5 border-t border-border p-3">
-            <div className="rounded-lg border border-primary/20 bg-primary/5 p-2.5">
+          <div className="grid gap-3 border-t border-border p-3">
+            <RunOptionCheckbox
+              label="Blocker"
+              checked={Boolean(config.apply_preview_blockers)}
+              disabled={isRunning}
+              onChange={(checked) => updateConfig({ apply_preview_blockers: checked })}
+              status={`${config.apply_preview_blockers ? 'ON' : 'OFF'} · ${enabledPreviewBlockerCount}개`}
+              help="Preview에서 활성화한 사각 블록과 홀 마개를 정밀해석에서 기본 반사 재질을 가진 불투명 대체 형상으로 적용합니다."
+            />
+            <div className="grid gap-1">
               <NumberField
-                label="Emitter rays"
+                className="grid content-start"
+                label="Ray 수"
                 ariaLabel="Run option emitter rays"
                 value={runOptionEmitterRayCount}
+                groupThousands
                 min={1}
                 step={1000}
                 disabled={isRunning || emitters.length === 0}
@@ -2774,247 +2822,202 @@ export function RayTracingPanel({
                     : 'Emitter 하나당 발사할 Ray 수입니다. 모든 등록 Emitter에 동일하게 적용됩니다.'
                 }
               />
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 활성 Emitter 합계 {enabledEmitterRayCount.toLocaleString()} rays
                 {hasMixedEmitterRayCounts ? ' · 광원별 설정값 다름' : null}
               </p>
             </div>
-            <NumberField
-              label={`Max reflections (0-${maxReflectionDepth})`}
-              value={config.max_depth}
-              min={0}
-              max={maxReflectionDepth}
-              step={1}
-              disabled={isRunning}
-              onChange={(value) =>
-                updateConfig({ max_depth: Math.trunc(value) })
-              }
-              description="광선 1개당 최대 반사 횟수입니다 (0 = 직접광만, 최대 1,000회). Receiver 도달·탈출·에너지 종료 조건을 만나면 그 전에 끝납니다. 20 → 50 → 100 → 300 → 1,000 순서로 광량 변화를 비교하세요. 상한을 높인다고 실측 정확도가 자동으로 보장되지는 않습니다."
-            />
-            {config.max_depth > 100 ? (
-              <p role="status" className="rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground">
-                반사 상한이 100회를 초과했습니다. 실제 반사가 많으면 계산 시간이 길어질 수 있습니다.
-              </p>
-            ) : null}
-            <label className="flex items-center justify-between gap-2 rounded-lg border border-border px-2.5 py-2 text-sm">
-              <span className="flex items-center gap-2 font-semibold">
-                <input
-                  type="checkbox"
-                  checked={Boolean(config.apply_preview_blockers)}
-                  disabled={isRunning}
-                  onChange={(event) => updateConfig({
-                    apply_preview_blockers: event.currentTarget.checked,
-                  })}
-                />
-                Blocker
-                <HelpTooltip label="정밀해석 Blocker 도움말">
-                  Preview에서 활성화한 사각 블록과 홀 마개를 정밀해석의 기본 반사 재질을 가진 불투명
-                  대체 형상으로 적용합니다.
-                </HelpTooltip>
-              </span>
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {config.apply_preview_blockers ? 'ON' : 'OFF'} · {enabledPreviewBlockerCount}개
-              </span>
-            </label>
-            <div className="rounded-lg border border-border p-2.5">
-              <label className="flex items-center gap-2 text-sm font-semibold">
-                <input
-                  type="checkbox"
-                  checked={config.auto_convergence}
-                  disabled={isRunning}
-                  onChange={(event) => updateConfig({ auto_convergence: event.currentTarget.checked })}
-                />
-                Auto convergence
-                <HelpTooltip label="Auto convergence help">
-                  Flux·Peak-area·Peak 셀의 표준오차와 연속 2회 누적 Peak 변화율이 목표 이하가 될 때까지
-                  독립 Ray 구간을 추가해 누적 표본을 2배씩 늘립니다. 이전 표본은
-                  버리지 않고 광량과 제곱합을 표본 수로 가중 결합합니다.
-                  1→2→4→8배 설정은 실제로 8배 Ray만 처리합니다. 안정성 확인에는 최소 3회 결과가 필요하며,
-                  이 판정은 LT 정합이나 반사 상한 수렴을 보장하지 않습니다.
-                </HelpTooltip>
-              </label>
-              {config.auto_convergence ? (
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  <NumberField
-                    label="Target error (%)"
-                    value={config.convergence_target_percent ?? 5}
-                    min={0.1}
-                    max={100}
-                    step={0.5}
-                    disabled={isRunning}
-                    onChange={(value) => updateConfig({ convergence_target_percent: value })}
-                    description="Flux·Peak-area·Peak 셀의 1σ 표준오차와 연속 2회 누적 Peak 변화율의 목표입니다. Peak 유효 표본도 30개 이상이어야 합니다. 값이 낮을수록 더 많은 Ray가 필요하며, LT 대비 오차를 뜻하지 않습니다."
-                  />
-                  <NumberField
-                    label="Max ray multiplier"
-                    value={config.max_convergence_multiplier ?? 8}
-                    min={1}
-                    max={64}
-                    step={1}
-                    disabled={isRunning}
-                    onChange={(value) => updateConfig({ max_convergence_multiplier: Math.trunc(value) })}
-                    description="최초 Ray 수 대비 누적 표본 상한입니다. 10,000 Ray에 8배이면 독립 구간 10,000 + 10,000 + 20,000 + 40,000개로 총 80,000 Ray를 처리합니다. 상한 도달은 수렴 성공을 뜻하지 않습니다."
-                  />
-                </div>
+            <div className="grid gap-1">
+              <NumberField
+                className="grid content-start"
+                label="Max reflections"
+                value={config.max_depth}
+                min={0}
+                max={maxReflectionDepth}
+                step={1}
+                disabled={isRunning}
+                onChange={(value) =>
+                  updateConfig({ max_depth: Math.trunc(value) })
+                }
+                description="광선 1개당 최대 반사 횟수입니다 (0 = 직접광만, 최대 1,000회). Receiver 도달·탈출·에너지 종료 조건을 만나면 그 전에 끝납니다. 20 → 50 → 100 → 300 → 1,000 순서로 광량 변화를 비교하세요. 상한을 높인다고 실측 정확도가 자동으로 보장되지는 않습니다."
+              />
+              {config.max_depth > 100 ? (
+                <p role="status" className="rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground">
+                  반사 상한이 100회를 초과했습니다. 실제 반사가 많으면 계산 시간이 길어질 수 있습니다.
+                </p>
               ) : null}
             </div>
-            <label className="flex items-center gap-2 rounded-lg border border-border p-2.5 text-sm font-semibold">
-              <input
-                type="checkbox"
-                checked={config.angle_dependent_reflectance !== false}
+            <div className="grid gap-1">
+              <NumberField
+                className="grid content-start"
+                label="Max stored"
+                value={config.max_stored_paths}
+                min={0}
+                max={50000}
+                step={100}
                 disabled={isRunning}
-                onChange={(event) =>
-                  updateConfig({
-                    angle_dependent_reflectance: event.currentTarget.checked,
-                  })
+                onChange={(value) =>
+                  updateConfig({ max_stored_paths: Math.trunc(value) })
                 }
+                description="3D Viewer·Ray Contribution에 사용할 진단용 경로 수입니다. Receiver 도달 경로가 우선 저장되며, 값을 늘리면 희소한 영역의 반사 경로를 더 많이 볼 수 있지만 메모리·보고서 용량이 늘어납니다. 광학 통계 결과에는 영향을 주지 않습니다. 일반 분석은 5,000~10,000, 상세 진단은 20,000부터 권장합니다."
               />
-              <span className="flex-1">Angle-dependent reflectance</span>
-              <span className="text-xs font-semibold text-muted-foreground">
-                {config.angle_dependent_reflectance !== false ? 'ON' : 'OFF'}
-              </span>
-              <HelpTooltip label="Angle-dependent reflectance 도움말">
-                ON이면 빛이 표면에 비스듬히 입사할수록 유효 반사율이 증가합니다.
-                OFF이면 입사각과 관계없이 Material에 지정한 기본 Reflectance를
-                그대로 사용합니다.
-              </HelpTooltip>
-            </label>
-            <label className={fieldLabelClassName}>
-              <span className="flex items-center gap-1.5">
-                Termination
-                <HelpTooltip label="Termination 도움말">
-                  Energy threshold: Minimum energy 미만이면 즉시 종료합니다.
-                  Russian roulette: 즉시 끊는 대신 확률적으로 생존시키고
-                  생존한 ray는 에너지를 보정해, 통계적 편향 없이 계산량을
-                  줄입니다.
-                </HelpTooltip>
-              </span>
-              <select
-                className={inputClassName}
-                aria-label="Ray termination mode"
-                value={config.termination_mode}
-                disabled={isRunning}
-                onChange={(event) =>
-                  updateConfig({
-                    termination_mode:
-                      event.currentTarget.value === 'russian_roulette'
-                        ? 'russian_roulette'
-                        : 'threshold',
-                  })
-                }
-              >
-                <option value="threshold">Energy threshold</option>
-                <option value="russian_roulette">Russian roulette</option>
-              </select>
-            </label>
-            <label className={fieldLabelClassName}>
-              <span className="flex items-center gap-1.5">
-                Energy threshold basis
-                <HelpTooltip label="Energy threshold basis 도움말">
-                  초기 Ray 대비 비율을 사용하면 Ray 수를 바꿔도 광원별 초기 Ray 에너지를 기준으로 종료합니다.
-                  절대 광속은 저장된 lm/Ray 기준을 사용합니다.
-                </HelpTooltip>
-              </span>
-              <select
-                className={inputClassName}
-                aria-label="Energy threshold basis"
-                disabled={isRunning}
-                value={config.min_energy_basis ?? 'absolute_lumen'}
-                onChange={(event) => updateConfig({ min_energy_basis:
-                  event.currentTarget.value === 'initial_ray_fraction'
-                    ? 'initial_ray_fraction' : 'absolute_lumen' })}
-              >
-                <option value="initial_ray_fraction">초기 Ray 대비 비율</option>
-                <option value="absolute_lumen">절대 광속 (lm/Ray)</option>
-              </select>
-            </label>
-            <NumberField
-              label={config.min_energy_basis === 'initial_ray_fraction' ? 'Minimum energy ratio' : 'Minimum energy (lm/Ray)'}
-              value={config.min_energy}
-              min={0}
-              max={config.min_energy_basis === 'initial_ray_fraction' ? 1 : undefined}
-              disabled={isRunning}
-              onChange={(value) => updateConfig({ min_energy: value })}
-              description={config.min_energy_basis === 'initial_ray_fraction'
-                ? '광원별 총광속 / Ray 수를 기준으로 한 비율입니다. 0은 에너지 종료 해제이며 반사 상한은 유지됩니다. 비율 종료도 약한 빛을 잘라내므로 정밀 비교 시 더 낮은 값과 비교하세요.'
-                : '기존 lm/Ray 기준을 유지합니다. Ray 수를 늘리거나 광원을 어둡게 하면 절단 손실이 커질 수 있습니다. 0은 에너지 종료 해제입니다.'}
-            />
-            <label className="flex items-center gap-2 text-xs">
-              <input
-                type="checkbox"
-                checked={config.store_ray_paths}
-                disabled={isRunning}
-                onChange={(event) =>
-                  updateConfig({
-                    store_ray_paths: event.currentTarget.checked,
-                  })
-                }
-              />
-              <span className="flex items-center gap-1.5">
-                Store ray paths
-                <HelpTooltip label="Store ray paths 도움말">
-                  Receiver 도달 경로를 최우선으로 저장합니다. 저장 한도가 차면
-                  이후 발견된 Receiver 경로가 Blocked/Escaped 경로를 대체합니다.
-                  끄면 3D Viewer·Ray Section View의 ray 표시가 비활성화됩니다.
-                </HelpTooltip>
-              </span>
-            </label>
-            <NumberField
-              label="Max stored paths"
-              value={config.max_stored_paths}
-              min={0}
-              max={50000}
-              step={100}
-              disabled={isRunning}
-              onChange={(value) =>
-                updateConfig({ max_stored_paths: Math.trunc(value) })
-              }
-              description="3D Viewer·Ray Contribution에 사용할 진단용 경로 수입니다. Receiver 도달 경로가 우선 저장되며, 값을 늘리면 희소한 영역의 반사 경로를 더 많이 볼 수 있지만 메모리·보고서 용량이 늘어납니다. 광학 통계 결과에는 영향을 주지 않습니다. 일반 분석은 5,000~10,000, 상세 진단은 20,000부터 권장합니다."
-            />
-            <label className={fieldLabelClassName}>
-              <span className="flex items-center gap-1.5">
-                Contribution
-                <HelpTooltip label="Contribution 도움말">
-                  Fast summary: 집계 통계만 빠르게 계산합니다. Detailed: face별
-                  기여도까지 추적해 상세 분석이 가능하지만 더 오래 걸립니다.
-                </HelpTooltip>
-              </span>
-              <select
-                className={inputClassName}
-                aria-label="Contribution mode"
-                value={config.contribution_mode}
-                disabled={isRunning}
-                onChange={(event) =>
-                  updateConfig({
-                    contribution_mode:
-                      event.currentTarget.value === 'detailed'
-                        ? 'detailed'
-                        : 'summary',
-                  })
-                }
-              >
-                <option value="summary">Fast summary</option>
-                <option value="detailed">Detailed</option>
-              </select>
-            </label>
-            {config.store_ray_paths && config.max_stored_paths > 10_000 ? (
-              <p role="status" className="rounded-md border border-amber-400/40 bg-amber-50/70 px-2 py-1.5 text-xs leading-4 text-amber-900 dark:bg-amber-950/25 dark:text-amber-200">
-                10,000개를 초과하면 100% 이후 결과 정리·전송, 메모리 사용량과 프로젝트 파일 크기가 크게 증가할 수 있습니다.
-              </p>
-            ) : null}
+              {config.store_ray_paths && config.max_stored_paths > 10_000 ? (
+                <p role="status" className="rounded-md border border-amber-400/40 bg-amber-50/70 px-2 py-1.5 text-xs leading-4 text-amber-900 dark:bg-amber-950/25 dark:text-amber-200">
+                  10,000개를 초과하면 100% 이후 결과 정리·전송, 메모리 사용량과 프로젝트 파일 크기가 크게 증가할 수 있습니다.
+                </p>
+              ) : null}
+            </div>
             <details className="rounded-lg border border-border bg-muted/20">
               <summary className="cursor-pointer rounded-lg px-2.5 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted/45">
                 고급 옵션
               </summary>
-              <div className="space-y-2 border-t border-border p-2.5">
-                <label className="flex items-center gap-2 text-xs">
-                  <input type="checkbox" aria-label="순방향 원인 진단" checked={config.receiver_diagnostics ?? false}
-                    disabled={isRunning} onChange={event => updateConfig({ receiver_diagnostics: event.currentTarget.checked })} />
-                  순방향 원인 진단
-                  <HelpTooltip label="순방향 원인 진단 도움말">실제 추적 구간의 센서 면적·차폐·수용각·ROI 제외와 최종 검출을 기록합니다. 반사 구간은 중복 집계되므로 발사 Ray 수와 다릅니다. 진단은 CPU에서 수행하며 GPU 선택 시 CAD 교차 계산은 선택 장치를 유지합니다. 일반 실행보다 느릴 수 있습니다. 결과 창의 순방향 원인 진단에서 확인하세요.</HelpTooltip>
+              <div className="grid gap-3 border-t border-border p-2.5">
+                <label className={runOptionFieldClassName}>
+                  <span className="flex items-center gap-1.5">
+                    Energy threshold basis
+                    <HelpTooltip label="Energy threshold basis 도움말">
+                      초기 Ray 대비 비율을 사용하면 Ray 수를 바꿔도 광원별 초기 Ray 에너지를 기준으로 종료합니다.
+                      절대 광속은 저장된 lm/Ray 기준을 사용합니다.
+                    </HelpTooltip>
+                  </span>
+                  <select
+                    className={inputClassName}
+                    aria-label="Energy threshold basis"
+                    disabled={isRunning}
+                    value={config.min_energy_basis ?? 'absolute_lumen'}
+                    onChange={(event) => updateConfig({ min_energy_basis:
+                      event.currentTarget.value === 'initial_ray_fraction'
+                        ? 'initial_ray_fraction' : 'absolute_lumen' })}
+                  >
+                    <option value="initial_ray_fraction">초기 Ray 대비 비율 (권장)</option>
+                    <option value="absolute_lumen">절대 광속 (lm/Ray)</option>
+                  </select>
                 </label>
-                {previewDiagnosticsRef && <div ref={previewDiagnosticsRef} />}
-                <label className={fieldLabelClassName}>
+                <NumberField
+                  className="grid content-start"
+                  label={config.min_energy_basis === 'initial_ray_fraction' ? 'Minimum energy (ratio)' : 'Minimum energy (lm/Ray)'}
+                  value={config.min_energy}
+                  min={0}
+                  max={config.min_energy_basis === 'initial_ray_fraction' ? 1 : undefined}
+                  disabled={isRunning}
+                  onChange={(value) => updateConfig({ min_energy: value })}
+                  description={config.min_energy_basis === 'initial_ray_fraction'
+                    ? '광원별 초기 Ray 에너지 대비 비율입니다. Russian roulette은 이 값 미만에서 확률 종료를 적용합니다. 0이면 에너지 종료가 해제되고 최대 반사 횟수는 유지됩니다.'
+                    : 'Ray당 절대 광속입니다. Russian roulette은 이 값 미만에서 확률 종료를 적용합니다. 0이면 에너지 종료가 해제됩니다.'}
+                />
+                <label className={runOptionFieldClassName}>
+                  <span className="flex items-center gap-1.5">
+                    Termination
+                    <HelpTooltip label="Termination 도움말">
+                      Energy threshold: Minimum energy 미만이면 즉시 종료합니다.
+                      Russian roulette: 즉시 끊는 대신 확률적으로 생존시키고
+                      생존한 ray는 에너지를 보정해, 통계적 편향 없이 계산량을
+                      줄입니다.
+                    </HelpTooltip>
+                  </span>
+                  <select
+                    className={inputClassName}
+                    aria-label="Ray termination mode"
+                    value={config.termination_mode}
+                    disabled={isRunning}
+                    onChange={(event) =>
+                      updateConfig({
+                        termination_mode:
+                          event.currentTarget.value === 'russian_roulette'
+                            ? 'russian_roulette'
+                            : 'threshold',
+                      })
+                    }
+                  >
+                    <option value="threshold">Energy threshold</option>
+                    <option value="russian_roulette">Russian roulette</option>
+                  </select>
+                </label>
+                <label className={runOptionFieldClassName}>
+                  <span className="flex items-center gap-1.5">
+                    Contribution
+                    <HelpTooltip label="Contribution 도움말">
+                      Fast summary: 집계 통계만 빠르게 계산합니다. Detailed: face별
+                      기여도까지 추적해 상세 분석이 가능하지만 더 오래 걸립니다.
+                    </HelpTooltip>
+                  </span>
+                  <select
+                    className={inputClassName}
+                    aria-label="Contribution mode"
+                    value={config.contribution_mode}
+                    disabled={isRunning}
+                    onChange={(event) =>
+                      updateConfig({
+                        contribution_mode:
+                          event.currentTarget.value === 'detailed'
+                            ? 'detailed'
+                            : 'summary',
+                      })
+                    }
+                  >
+                    <option value="summary">Fast summary</option>
+                    <option value="detailed">Detailed</option>
+                  </select>
+                </label>
+                <div className="grid gap-3">
+                  <RunOptionCheckbox
+                    label="Auto convergence"
+                    checked={config.auto_convergence ?? false}
+                    disabled={isRunning}
+                    onChange={(checked) => updateConfig({ auto_convergence: checked })}
+                    help="Flux·Peak-area·Peak 셀의 표준오차와 연속 2회 누적 Peak 변화율이 목표 이하가 될 때까지 독립 Ray 구간을 추가해 누적 표본을 2배씩 늘립니다. 광량과 제곱합은 표본 수로 가중 결합합니다. 1→2→4→8배 설정은 총 8배 Ray를 처리합니다. 안정성 확인에는 최소 3회 결과가 필요하며, LT 정합이나 반사 상한 수렴을 보장하지 않습니다."
+                  />
+                  {config.auto_convergence ? (
+                    <div className="grid grid-cols-2 gap-3">
+                      <NumberField
+                        className="grid content-start"
+                        label="Target error (%)"
+                        value={config.convergence_target_percent ?? 5}
+                        min={0.1}
+                        max={100}
+                        step={0.5}
+                        disabled={isRunning}
+                        onChange={(value) => updateConfig({ convergence_target_percent: value })}
+                        description="Flux·Peak-area·Peak 셀의 1σ 표준오차와 연속 2회 누적 Peak 변화율의 목표입니다. Peak 유효 표본도 30개 이상이어야 합니다. 값이 낮을수록 더 많은 Ray가 필요하며, LT 대비 오차를 뜻하지 않습니다."
+                      />
+                      <NumberField
+                        className="grid content-start"
+                        label="Max ray multiplier"
+                        value={config.max_convergence_multiplier ?? 8}
+                        min={1}
+                        max={64}
+                        step={1}
+                        disabled={isRunning}
+                        onChange={(value) => updateConfig({ max_convergence_multiplier: Math.trunc(value) })}
+                        description="최초 Ray 수 대비 누적 표본 상한입니다. 10,000 Ray에 8배이면 독립 구간 10,000 + 10,000 + 20,000 + 40,000개로 총 80,000 Ray를 처리합니다. 상한 도달은 수렴 성공을 뜻하지 않습니다."
+                      />
+                    </div>
+                  ) : null}
+                </div>
+                <RunOptionCheckbox
+                  label="Angle-dependent reflectance"
+                  checked={config.angle_dependent_reflectance !== false}
+                  disabled={isRunning}
+                  onChange={(checked) => updateConfig({ angle_dependent_reflectance: checked })}
+                  status={config.angle_dependent_reflectance !== false ? 'ON' : 'OFF'}
+                  help="ON이면 빛이 표면에 비스듬히 입사할수록 유효 반사율이 증가합니다. OFF이면 Material에 지정한 기본 Reflectance를 사용합니다."
+                />
+                <RunOptionCheckbox
+                  label="Store ray paths"
+                  checked={config.store_ray_paths}
+                  disabled={isRunning}
+                  onChange={(checked) => updateConfig({ store_ray_paths: checked })}
+                  help="Receiver 도달 경로를 우선 저장합니다. 저장 한도가 차면 이후 발견된 Receiver 경로가 Blocked/Escaped 경로를 대체합니다. 끄면 3D Viewer·Ray Section View의 Ray 표시가 비활성화됩니다."
+                />
+                <RunOptionCheckbox
+                  label="순방향 원인 진단"
+                  checked={config.receiver_diagnostics ?? false}
+                  disabled={isRunning}
+                  onChange={(checked) => updateConfig({ receiver_diagnostics: checked })}
+                  help="실제 추적 구간의 센서 면적·차폐·수용각·ROI 제외와 최종 검출을 기록합니다. 반사 구간은 중복 집계되므로 발사 Ray 수와 다릅니다. 진단은 CPU에서 수행하며 GPU 선택 시 CAD 교차 계산은 선택 장치를 유지합니다. 일반 실행보다 느릴 수 있습니다. 결과 창의 순방향 원인 진단에서 확인하세요."
+                />
+                {previewDiagnosticsRef && <div className="empty:hidden" ref={previewDiagnosticsRef} />}
+                <label className={runOptionFieldClassName}>
                   <span className="flex items-center gap-1.5">
                     Primary ray sampling
                     <HelpTooltip label="Primary ray sampling 도움말">
@@ -3047,6 +3050,7 @@ export function RayTracingPanel({
                 </label>
                 {config.primary_sampling_strategy === 'receiver_mis' ? (
                   <NumberField
+                    className="grid content-start"
                     label="Receiver sample ratio"
                     value={config.receiver_importance_fraction ?? 0.5}
                     min={0.05}
@@ -3059,7 +3063,7 @@ export function RayTracingPanel({
                     description="전체 primary ray 중 Receiver 방향으로 제안할 비율입니다. 기본 0.5를 권장하며, 값이 너무 높으면 간접광·차폐 경로 탐색이 부족해질 수 있습니다."
                   />
                 ) : null}
-                <label className={fieldLabelClassName}>
+                <label className={runOptionFieldClassName}>
                   <span className="flex items-center gap-1.5">
                     Reflected ray sampling
                     <HelpTooltip label="Reflected ray sampling 도움말">
@@ -3093,6 +3097,7 @@ export function RayTracingPanel({
                 </label>
                 {config.bounce_sampling_strategy === 'receiver_mis' ? (
                   <NumberField
+                    className="grid content-start"
                     label="Bounce Receiver sample ratio"
                     value={
                       config.bounce_receiver_importance_fraction ?? 0.5
@@ -3109,7 +3114,7 @@ export function RayTracingPanel({
                     description="Lambertian 반사 표본 중 Receiver 방향으로 제안할 비율입니다. 기본 0.5를 권장합니다."
                   />
                 ) : null}
-                <label className={fieldLabelClassName}>
+                <label className={runOptionFieldClassName}>
                   <span className="flex items-center gap-1.5">
                     충돌 계산 방식
                     <HelpTooltip label="충돌 계산 방식 도움말">
@@ -3146,6 +3151,7 @@ export function RayTracingPanel({
                   </select>
                 </label>
                 <NumberField
+                  className="grid content-start"
                   label="Random seed"
                   value={config.seed}
                   step={1}

@@ -1023,6 +1023,8 @@ describe('Step 07·08 feature editors', () => {
         .getByRole('dialog', { name: 'Datum Plane Emitter' })
         .hasAttribute('data-floating-panel'),
     ).toBe(true)
+    expect(screen.getByRole('spinbutton', { name: 'Emitter rays' }))
+      .toHaveProperty('value', '100000000')
     fireEvent.change(
       screen.getByRole('spinbutton', { name: 'Emitter rays' }),
       { target: { value: '2500' } },
@@ -1504,14 +1506,33 @@ describe('Step 07·08 feature editors', () => {
     fireEvent.click(runOptionsSummary!)
     expect(runOptionsDetails?.open).toBe(true)
 
+    const advancedSummary = screen.getByText('고급 옵션').closest('summary')!
+    const advancedDetails = advancedSummary.closest('details')!
+    expect(advancedDetails.open).toBe(false)
+    expect(screen.getByRole('checkbox', { name: /Blocker/ })).toHaveProperty('checked', true)
+    expect(screen.getByRole('spinbutton', { name: 'Max reflections' })).toHaveProperty('value', '50')
+    expect(screen.getByRole('spinbutton', { name: 'Max stored' })).toHaveProperty('value', '500')
+    fireEvent.click(advancedSummary)
+    expect(advancedDetails.open).toBe(true)
+    expect(screen.getByRole('combobox', { name: 'Energy threshold basis' }))
+      .toHaveProperty('value', 'initial_ray_fraction')
+    expect(screen.getByRole('spinbutton', { name: 'Minimum energy (ratio)' }))
+      .toHaveProperty('value', '1e-11')
+    expect(screen.getByRole('combobox', { name: 'Ray termination mode' }))
+      .toHaveProperty('value', 'russian_roulette')
+    expect(screen.getByRole('combobox', { name: 'Contribution mode' }))
+      .toHaveProperty('value', 'summary')
+    expect(screen.getByRole('checkbox', { name: /Auto convergence/ }))
+      .toHaveProperty('checked', false)
     const angleReflectance = screen.getByRole('checkbox', {
       name: /Angle-dependent reflectance/,
     })
-    expect(angleReflectance).toHaveProperty('checked', true)
+    expect(advancedDetails.contains(angleReflectance)).toBe(true)
+    expect(angleReflectance).toHaveProperty('checked', false)
     fireEvent.click(angleReflectance)
     expect(
       workspaceStore.getState().rayTraceConfig.angle_dependent_reflectance,
-    ).toBe(false)
+    ).toBe(true)
 
     const computeDeviceSelector = screen.getByRole('group', {
       name: '연산 장치 선택',
@@ -1526,10 +1547,10 @@ describe('Step 07·08 feature editors', () => {
     const runOptionRayCount = screen.getByRole('spinbutton', {
       name: 'Run option emitter rays',
     })
-    expect(runOptionRayCount).toHaveProperty('value', '2500')
+    expect(runOptionRayCount).toHaveProperty('value', '2,500')
 
     fireEvent.change(runOptionRayCount, {
-      target: { value: '6000' },
+      target: { value: '6,000' },
     })
 
     expect(

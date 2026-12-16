@@ -54,7 +54,7 @@ class NativeCpuTransportExecution:
     scene_build_sec: float
     record_layout: str
     event_pool_capacity: int
-    receiver_incidence_cosines: np.ndarray
+    receiver_arrivals: np.ndarray
 
 
 def _make_kernel(intersect_kernel, plan_kernel, *, compact=False):
@@ -70,7 +70,7 @@ def _make_kernel(intersect_kernel, plan_kernel, *, compact=False):
         start, stop, scene, face_tables, triangle_normals, receivers,
         origins, directions, powers, source_faces, seeds, max_depth,
         min_energy, termination_mode, angle_dependent, importance_fraction,
-        epsilon, include_paths, events, terminals, stochastic, receiver_incidence_cosines,
+        epsilon, include_paths, events, terminals, stochastic, receiver_arrivals,
         record_offsets, event_start, event_stop, overflow_flags,
     ):
         (
@@ -149,6 +149,9 @@ def _make_kernel(intersect_kernel, plan_kernel, *, compact=False):
                 best_row = -1
                 best_column = -1
                 best_cosine = 0.0
+                best_u = 0.0
+                best_v = 0.0
+                best_coordinate_scale = 0.0
                 for receiver in range(len(half_widths)):
                     denominator = (
                         direction_x * receiver_normals[receiver, 0]
@@ -194,6 +197,10 @@ def _make_kernel(intersect_kernel, plan_kernel, *, compact=False):
                         + abs(receiver_centers[receiver, 1])
                         + abs(receiver_centers[receiver, 2])
                     )
+                    if len(receiver_arrivals):
+                        best_u = u_value
+                        best_v = v_value
+                        best_coordinate_scale = coordinate_scale
                     best_column = receiver_bin(
                         u_value, half_widths[receiver], inverse_widths[receiver], grid_columns[receiver], coordinate_scale,
                     )
@@ -219,8 +226,11 @@ def _make_kernel(intersect_kernel, plan_kernel, *, compact=False):
                         terminal_columns[primary] = best_column
                         terminal_received[primary] = current_power[0]
                         terminal_incoming[primary] = current_power[0]
-                        if len(receiver_incidence_cosines):
-                            receiver_incidence_cosines[primary] = best_cosine
+                        if len(receiver_arrivals):
+                            receiver_arrivals[primary, 0] = best_cosine
+                            receiver_arrivals[primary, 1] = best_u
+                            receiver_arrivals[primary, 2] = best_v
+                            receiver_arrivals[primary, 3] = best_coordinate_scale
                         if include_paths:
                             terminal_distances[primary] = best_distance
                             for axis in range(3):
@@ -364,7 +374,7 @@ def _pack_events(events, counts, offsets, include_paths, source_offsets=None):
 
 def trace_native_cpu_transport(
     mesh, origins, directions, powers, source_faces, seeds, face_tables,
-    receivers, config, *, include_paths, importance_fraction=0.0, capture_receiver_angles=False,
+    receivers, config, *, include_paths, importance_fraction=0.0, capture_receiver_arrivals=False,
 ):
     row_count = len(powers)
     depth_count = config.max_depth + 1
@@ -442,7 +452,7 @@ def trace_native_cpu_transport(
         np.empty(row_count, dtype=np.float64),
     )
     stochastic = np.empty(row_count, dtype=np.bool_)
-    receiver_incidence_cosines = np.zeros(row_count if capture_receiver_angles else 0, dtype=np.float64)
+    receiver_arrivals = np.zeros((row_count if capture_receiver_arrivals else 0, 4), dtype=np.float64)
     record_offsets = np.empty(row_count if compact else 0, dtype=np.int64)
     overflow_flags = np.zeros(row_count if compact else 0, dtype=np.bool_)
     args = (
@@ -450,7 +460,7 @@ def trace_native_cpu_transport(
         *vectors, powers, source_faces, seeds, config.max_depth, config.min_energy,
         counter.TERMINATION_THRESHOLD if config.termination_mode == 'threshold' else counter.TERMINATION_RUSSIAN_ROULETTE,
         config.angle_dependent_reflectance, float(importance_fraction), config.epsilon_mm,
-        include_paths, events, terminals, stochastic, receiver_incidence_cosines,
+        include_paths, events, terminals, stochastic, receiver_arrivals,
     )
     started = time.perf_counter()
     with _LOCK:
@@ -489,13 +499,13 @@ def trace_native_cpu_transport(
     )
     scratch_bytes = sum(values.nbytes for values in (*events, *terminals, stochastic, counts, offsets, importance_flags, importance_weights, record_offsets, overflow_flags))
     scratch_bytes += workers * (2 * len(scene.node_count) * 8 + 512)
-    scratch_bytes += receiver_incidence_cosines.nbytes
+    scratch_bytes += receiver_arrivals.nbytes
     tape = replace(tape, peak_bytes=tape.nbytes + int(scratch_bytes))
     materialize_sec = time.perf_counter() - materialize_started
     started = time.perf_counter()
     tape.validate()
     validation_sec = time.perf_counter() - started
-    receiver_incidence_cosines.setflags(write=False)
+    receiver_arrivals.setflags(write=False)
     return NativeCpuTransportExecution(
         tape, execute_sec, intersection_jit + compile_sec + packing_jit,
         validation_sec, materialize_sec, workers, int(np.count_nonzero(stochastic)),
@@ -503,5 +513,5 @@ def trace_native_cpu_transport(
         str(importlib.import_module('numba').__version__), scene.build_sec,
         'bounded_actual_event_pool_v1' if compact else 'dense_primary_depth_v1',
         pool_capacity,
-        receiver_incidence_cosines,
+        receiver_arrivals,
     )

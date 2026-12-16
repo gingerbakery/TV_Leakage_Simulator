@@ -15,7 +15,7 @@ def _receiver_groups(receivers, *, diagnostics=False):
         frame = _build_receiver_frame(receiver)
         key = (
             receiver.center, frame.normal, frame.u_axis, frame.v_axis,
-            receiver.width_mm, receiver.height_mm, receiver.resolution,
+            receiver.width_mm, receiver.height_mm,
         )
         if diagnostics:
             key = receiver.receiver_id
