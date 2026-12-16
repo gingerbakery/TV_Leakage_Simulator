@@ -1,16 +1,26 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
 } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { workspaceStore } from '@/stores'
+import { createRayTraceResultFixture } from '@/test/raytrace-fixture'
+import { createSceneFixture } from '@/test/scene-fixture'
+import type { ComponentProps } from 'react'
+import type { ThreeViewerCanvas } from '@/features/viewer/three-viewer-canvas'
 
 import { ViewerWorkspace } from './viewer-workspace'
+
+vi.mock('@/features/viewer/three-viewer-canvas', () => ({
+  ThreeViewerCanvas: ({ highlightedRayTraceResult, rayTraceResult }: ComponentProps<typeof ThreeViewerCanvas>) =>
+    <div data-testid="viewer-results" data-regular={rayTraceResult?.run_id} data-highlighted={highlightedRayTraceResult?.run_id} />,
+}))
 
 afterEach(() => {
   cleanup()
@@ -18,6 +28,21 @@ afterEach(() => {
 })
 
 describe('ViewerWorkspace display controls', () => {
+  it('uses the selected sweep result for highlights while keeping the regular result', async () => {
+    const result = createRayTraceResultFixture()
+    const sweepResult = { ...result, run_id: 'angle-run' }
+    render(<ViewerWorkspace scene={createSceneFixture()} rayTraceResult={result} receiverViewResults={[{ result: sweepResult }]} />)
+    const viewer = await screen.findByTestId('viewer-results')
+    act(() => workspaceStore.getState().actions.setHighlightedRayPathSelection({
+      runId: sweepResult.run_id, pathIndices: [0], label: 'Representative Sequence',
+    }))
+    expect(viewer.getAttribute('data-highlighted')).toBe(sweepResult.run_id)
+    expect(viewer.getAttribute('data-regular')).toBe(result.run_id)
+    act(() => workspaceStore.getState().actions.setHighlightedRayPathSelection({
+      runId: 'unrelated-run', pathIndices: [0], label: 'Representative Sequence',
+    }))
+    expect(viewer.getAttribute('data-highlighted')).toBeNull()
+  })
   it('keeps the viewer toolbar bounded and wraps camera presets on narrow screens', () => {
     const view = render(<ViewerWorkspace />)
     const toolbar = view.container.querySelector<HTMLElement>(

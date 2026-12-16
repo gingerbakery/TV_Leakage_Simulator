@@ -1433,6 +1433,7 @@ export function SimulatorShell() {
           receiverViewSweepRunning={receiverViewSweep.isRunning}
           onRunReceiverViewSweep={(id) => { if (scene) void receiverViewSweep.run(id, scene) }}
           onOpenReceiverViewSweep={receiverViewSweep.state ? () => receiverViewSweep.setOpen(true) : undefined}
+          onOpenReceiverViewReport={receiverViewSweep.reports.length ? () => receiverViewSweep.setReportOpen(true) : undefined}
           batchRayTracingProgress={receiverViewSweep.isRunning ? receiverViewSweep.state?.progress ?? 0 : batchRayTracing.state.progress}
           onOpenBatchRayTracing={() => {
             if (receiverViewSweep.isRunning) { receiverViewSweep.setOpen(true); return }
@@ -1506,6 +1507,9 @@ export function SimulatorShell() {
           onCameraFrameChange={setViewerCameraFrame}
           rayTraceResult={displayedRayTraceResult}
           rayTraceResultOpen={rayTraceResultOpen}
+          receiverViewResults={scene && receiverViewSweep.scene?.metadata.scene_token === scene.metadata.scene_token
+            ? receiverViewSweep.reports
+            : undefined}
           onRayTraceResultOpenChange={(open) => {
             setRayTraceResultOpen(open)
             if (!open) {

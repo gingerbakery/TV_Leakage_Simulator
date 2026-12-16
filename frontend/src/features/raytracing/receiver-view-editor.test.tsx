@@ -64,6 +64,20 @@ it('places and edits a view-angle Receiver without a camera or Preview result', 
   expect(screen.getByRole('spinbutton',{name:'Receiver 주변 범위 (±°)'})).toHaveProperty('value','1.0')
   fireEvent.click(screen.getByRole('button',{name:'Save Receiver'}))
   expect(workspaceStore.getState().receivers[0].view_angles).toEqual(receiver.view_angles)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Receiver 1' }))
+  const pose = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Receiver 좌표와 Tilt XYZ' })
+  expect(pose.value).toContain(receiver.center.map(value => value.toFixed(4)).join(', '))
+  expect(pose.value).toContain('Tilt XYZ (°):')
+  fireEvent.click(screen.getByRole('button', { name: '일반 Receiver로 저장' }))
+  const [original, copy] = workspaceStore.getState().receivers
+  expect(original.view_angles).toEqual(receiver.view_angles)
+  expect(copy.receiver_id).not.toBe(receiver.receiver_id)
+  expect(copy.view_angles).toBeUndefined()
+  expect(copy).toMatchObject({
+    placement_mode: 'datum_plane', center: receiver.center, base_center: receiver.center,
+    normal: receiver.normal, u_axis: receiver.u_axis, v_axis: receiver.v_axis,
+    width_mm: receiver.width_mm, normal_flip: receiver.normal_flip, reference_mode: null,
+  })
 })
 
 it('dispatches a configured sweep and blocks an excessive angle grid before saving', () => {

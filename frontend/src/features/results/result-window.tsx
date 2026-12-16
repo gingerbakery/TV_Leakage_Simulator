@@ -87,6 +87,7 @@ interface RayTraceResultWindowProps {
   scene?: ScenePayload
   componentNameOverrides?: Record<number, string>
   roiFaceIds?: number[]
+  enabledReceiverIdsForCase?(caseId: string): ReadonlySet<string> | undefined
   reportCases?: Array<{
     caseId: string
     name: string
@@ -2475,6 +2476,7 @@ export function RayTraceResultWindow({
   scene,
   componentNameOverrides = {},
   roiFaceIds,
+  enabledReceiverIdsForCase,
   reportCases = [],
   onCaseMetadataChange,
   onDeleteCaseReceiverResult,
@@ -2665,7 +2667,12 @@ export function RayTraceResultWindow({
       getComponentDisplayName(component, componentNameOverrides),
     ]),
   )
-  const orderedResultReceivers = receiversInDisplayOrder(result.receivers)
+  const resultCaseId = selectedAnalysisResult === result ? reportCaseId : activeCaseId
+  const enabledReceiverIds = resultCaseId ? enabledReceiverIdsForCase?.(resultCaseId) : undefined
+  const visibleResultReceivers = result.receivers.filter((receiver) =>
+    receiver.enabled && (enabledReceiverIds?.has(receiver.receiver_id) ?? true),
+  )
+  const orderedResultReceivers = receiversInDisplayOrder(visibleResultReceivers)
   const begin = (
     event: ReactPointerEvent,
     kind: PointerOperation['kind'],
@@ -3363,8 +3370,7 @@ export function RayTraceResultWindow({
                     </HelpTooltip>
                   </div>
                   <div className="grid gap-3">
-                    {result.receivers
-                      .filter((receiver) => receiver.enabled)
+                    {visibleResultReceivers
                       .map((receiver) => (
                         <RaySectionImage
                           key={receiver.receiver_id}

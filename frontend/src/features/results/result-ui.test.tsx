@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -30,6 +31,34 @@ afterEach(() => {
 })
 
 describe('Step 11 result UI', () => {
+  it('hides a saved Receiver heatmap while its current Receiver is disabled', () => {
+    const result = createRayTraceResultFixture()
+    const props = { open: true, result, activeCaseId: 'case-1', onOpenChange: vi.fn() }
+    const receiverId = result.receivers[0].receiver_id
+    const view = render(<RayTraceResultWindow {...props} enabledReceiverIdsForCase={() => new Set([receiverId])} />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Receiver' }))
+    expect(screen.getByTestId(`${receiverId}-heatmap-frame`)).toBeTruthy()
+    view.rerender(<RayTraceResultWindow {...props} enabledReceiverIdsForCase={() => new Set()} />)
+    expect(screen.queryByTestId(`${receiverId}-heatmap-frame`)).toBeNull()
+    view.rerender(<RayTraceResultWindow {...props} enabledReceiverIdsForCase={() => new Set([receiverId])} />)
+    expect(screen.getByTestId(`${receiverId}-heatmap-frame`)).toBeTruthy()
+  })
+  it('marks a saved heatmap as requiring recalculation after resizing its Receiver', () => {
+    const saved = createRayTraceResultFixture()
+    const receiver = saved.receivers[0]
+    const actions = workspaceStore.getState().actions
+    actions.upsertReceiver(receiver)
+    const props = { onOpenAnalysis: vi.fn() }
+    const view = render(<ResultPanel {...props} result={saved} />)
+    const warning = 'Receiver 크기 또는 격자 변경 · 재해석 필요'
+    expect(screen.queryByText(warning)).toBeNull()
+    const resized = { ...receiver, width_mm: receiver.width_mm * 2 }
+    act(() => actions.upsertReceiver(resized))
+    expect(screen.getByText(warning)).toBeTruthy()
+    expect(saved.receivers[0].width_mm).toBe(receiver.width_mm)
+    view.rerender(<ResultPanel {...props} result={{ ...saved, receivers: [resized] }} />)
+    expect(screen.queryByText(warning)).toBeNull()
+  })
   it('scales Receiver flux and nit locally for a completed relative roulette run', () => {
     const result = createRayTraceResultFixture()
     result.config.min_energy_basis = 'initial_ray_fraction'

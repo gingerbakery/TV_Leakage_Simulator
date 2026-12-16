@@ -1054,10 +1054,13 @@ function EmitterDialog({
   )
 }
 
-function ReceiverCenterCoordinates({ center }: { center: Vec3 }) {
+function ReceiverCenterCoordinates({ center, rotation }: { center: Vec3; rotation?: Vec3 }) {
   const coordinateInput = useRef<HTMLTextAreaElement>(null)
   const [copyFeedback, setCopyFeedback] = useState<{ value: string; message: string } | null>(null)
-  const value = center.map(coordinate => coordinate.toFixed(1)).join(', ')
+  const coordinates = center.map(coordinate => coordinate.toFixed(rotation ? 4 : 1)).join(', ')
+  const value = rotation
+    ? `XYZ (mm): ${coordinates}\nTilt XYZ (°): ${rotation.map(angle => angle.toFixed(4)).join(', ')}`
+    : coordinates
   const copy = async () => {
     let message = '복사됨'
     try {
@@ -1076,12 +1079,12 @@ function ReceiverCenterCoordinates({ center }: { center: Vec3 }) {
 
   return <div className="min-w-0 space-y-0.5 text-xs">
     <div className="flex flex-wrap items-center gap-1">
-      <span>중심 X/Y/Z (mm)</span>
-      <HelpTooltip label="Receiver 중심 좌표 도움말">도면 원점 (0, 0, 0) 기준의 실제 수광면 중심입니다. 거리와 오프셋이 반영된 X, Y, Z를 소수 첫째 자리까지 복사합니다.</HelpTooltip>
-      <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5" onClick={() => void copy()}>좌표 복사</Button>
+      <span>{rotation ? '일반 Receiver 배치' : '중심 X/Y/Z (mm)'}</span>
+      <HelpTooltip label="Receiver 중심 좌표 도움말">도면 원점 (0, 0, 0) 기준의 실제 수광면 중심입니다. 거리와 오프셋이 반영됩니다. {rotation ? 'Tilt XYZ는 일반 Receiver에 입력하는 절대 회전각이며 좌우·상하 시야각과 표기 방식이 다릅니다. Normal Flip은 별도 설정입니다.' : 'X, Y, Z는 소수 첫째 자리까지 복사합니다.'}</HelpTooltip>
+      <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5" onClick={() => void copy()}>{rotation ? '좌표·각도 복사' : '좌표 복사'}</Button>
       {copyFeedback?.value === value ? <span role="status">{copyFeedback.message}</span> : null}
     </div>
-    <textarea ref={coordinateInput} aria-label="Receiver 중심 X/Y/Z (mm)" className="block w-full min-w-0 field-sizing-content resize-none bg-transparent font-mono" rows={1} value={value} readOnly />
+    <textarea ref={coordinateInput} aria-label={rotation ? 'Receiver 좌표와 Tilt XYZ' : 'Receiver 중심 X/Y/Z (mm)'} className="block w-full min-w-0 field-sizing-content resize-none bg-transparent font-mono" rows={rotation ? 2 : 1} value={value} readOnly />
   </div>
 }
 
@@ -1359,7 +1362,11 @@ function ReceiverDialog({
     [actions],
   )
 
-  const handleApply = (saveAs = false) => {
+  const viewRotation = mode === 'view_angle' && previewReceiver
+    ? rotationFromPlaneAxes(previewReceiver.u_axis, previewReceiver.v_axis, previewReceiver.normal)
+    : null
+
+  const handleApply = (saveAs = false, saveAsDatum = false) => {
     if (!canApply) return
     const receiverId =
       saveAs ? nextSpecId('receiver', existingIds) :
@@ -1373,7 +1380,15 @@ function ReceiverDialog({
         ]
       : center
     const receiver =
-      mode === 'view_angle' && scene
+      saveAsDatum && previewReceiver && viewRotation
+        ? {
+            ...createDatumReceiver(receiverId, previewReceiver.center, viewRotation),
+            center: previewReceiver.center,
+            normal: previewReceiver.normal,
+            u_axis: previewReceiver.u_axis,
+            v_axis: previewReceiver.v_axis,
+          }
+        : mode === 'view_angle' && scene
         ? createViewAngleReceiver(receiverId, scene, center, viewAngles, viewDistance, transforms, positionOffset, distanceReference)
         : mode === 'current_view' && capturedFrame
         ? createCurrentViewReceiver(
@@ -1390,10 +1405,10 @@ function ReceiverDialog({
             positionOffset,
           )
     onApply({
-      ...initialReceiver,
+      ...(saveAsDatum ? {} : initialReceiver),
       ...receiver,
       path_guidance_percent: pathGuidancePercent,
-      ...(initialReceiver?.reference_mode === 'leak_preview_candidate' && mode === 'view_angle'
+      ...(!saveAsDatum && initialReceiver?.reference_mode === 'leak_preview_candidate' && mode === 'view_angle'
         ? { reference_mode: 'leak_preview_candidate' } : {}),
       source_face_indices:
         mode === 'datum_plane' ? receiverSourceFaceIds : [],
@@ -1444,7 +1459,7 @@ function ReceiverDialog({
       }
       help={
         mode === 'view_angle'
-          ? '기준 방향과 좌우·상하 각도로 수광면을 배치합니다. Leak Point 기준은 저장된 검출점을 0mm로 삼고, 세트 외부 기준은 전체 CAD 경계 바깥에 배치합니다. 크기·격자·Acceptance Angle은 별도로 유지하며 평행 관찰 역추적과 같은 밝기 값은 아닙니다. 주변 범위가 있으면 각도별 독립 정밀해석으로 실행합니다.'
+          ? '기준 방향과 좌우·상하 각도로 수광면을 배치합니다. Leak Point 기준은 저장된 검출점을 0mm로 삼고, 세트 외부 기준은 전체 CAD 경계 바깥에 배치합니다. 주변 범위가 있으면 각도별로 독립 실행합니다. 일반 Receiver로 저장하면 입력한 중심 각도의 수광면 하나를 고정 배치로 복사합니다.'
           : mode === 'current_view'
           ? '현재 3D Viewer의 카메라 위치와 방향을 기준으로 Receiver를 생성합니다. Save As는 편집 중인 설정을 새 Receiver로 추가합니다.'
           : 'CAD Face 또는 중심 좌표와 Receiver Tilt로 사각 수광면을 배치합니다. Save As는 편집 중인 설정을 새 Receiver로 추가합니다.'
@@ -1458,6 +1473,9 @@ function ReceiverDialog({
           </Button>
           {initialReceiver ? <Button variant="outline" disabled={!canApply} onClick={() => handleApply(true)}>
             Save As
+          </Button> : null}
+          {mode === 'view_angle' ? <Button variant="outline" disabled={!canApply || !viewRotation} onClick={() => handleApply(true, true)}>
+            일반 Receiver로 저장
           </Button> : null}
           <Button disabled={!canApply} onClick={() => handleApply()}>
             {initialReceiver ? 'Save Receiver' : 'Add Receiver'}
@@ -1580,6 +1598,7 @@ function ReceiverDialog({
           }}><option value="set_bounds">세트 외부</option><option value="leak_point" disabled={!initialReceiver.observer_reference_path?.length}>Leak Point</option></select></label> : null}
           <NumberField label={distanceReference === 'leak_point' ? 'Point 거리 (mm)' : '외부 여유 (mm)'} ariaLabel={distanceReference === 'leak_point' ? 'Receiver Leak Point 거리' : 'Receiver 시야각 외부 여유'} description={distanceReference === 'leak_point' ? '0mm는 저장된 Leak Point입니다. 양수는 검출 시야각 방향으로 이동합니다. 시야각·크기는 유지하며 0mm에서는 검출면과 겹쳐 Ray가 집계되지 않을 수 있습니다.' : '관찰 방향의 전체 CAD 경계에서 수광면까지의 거리입니다. 시야각을 바꿔도 모델 밖에 배치합니다.'} value={viewDistance} min={distanceReference === 'leak_point' ? 0 : .001} decimals={1} step={.1} onChange={setViewDistance} />
           {distanceReference === 'leak_point' && viewDistance === 0 ? <div role="status" className="text-xs text-amber-700">0 mm · 검출면과 겹침</div> : null}
+          {previewReceiver && viewRotation ? <ReceiverCenterCoordinates center={previewReceiver.center} rotation={viewRotation} /> : null}
           {pointReceiverInsideSetBounds ? <div role="status" className="flex items-center gap-1 text-xs text-amber-700">전체 CAD 경계 안 · 외부 유출 여부 확인<HelpTooltip label="Receiver 외부 배치 확인 도움말">선택 관찰 방향의 전체 CAD 경계 상자보다 안쪽입니다. 실제 기구 내부라는 확정은 아니지만 Receiver가 빛이 외부로 나오기 전에 광선을 받을 수 있습니다. 검출점이 내부 반사면이면 실제 틈 바깥까지 거리를 늘려 확인하세요.</HelpTooltip></div> : null}
         </div> : (
           <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">

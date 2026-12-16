@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { AppDialog } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { RayTraceResultWindow } from '@/features/results'
+import { useWorkspaceStore, workspaceSelectors } from '@/stores'
 import { formatReceiverViewSweepProgress } from './receiver-view-sweep'
 import type { useReceiverViewSweepManager } from './receiver-view-sweep-manager'
 
@@ -33,6 +34,14 @@ function SweepElapsedClock({ startedAt, completedAt }: { startedAt: number; comp
 
 export function ReceiverViewSweepDialog({ manager }: { manager: ReturnType<typeof useReceiverViewSweepManager> }) {
   const { state, reports } = manager
+  const activeCaseId = useWorkspaceStore(workspaceSelectors.activeCadCaseId)
+  const receivers = useWorkspaceStore(workspaceSelectors.receivers)
+  const cases = useWorkspaceStore(workspaceSelectors.cadCases)
+  const sourceReceivers = manager.sourceCaseId === activeCaseId
+    ? receivers
+    : cases.find((item) => item.caseId === manager.sourceCaseId)?.workspaceState?.receivers
+  const enabledReceiverIds = sourceReceivers &&
+    new Set(sourceReceivers.filter((receiver) => receiver.enabled).map((receiver) => receiver.receiver_id))
   const latest = reports.at(-1)
   const current = state?.cases.find((item) => item.caseId === state.currentCaseId)
   const angleResults = useMemo(() => new Map(reports.map(({caseId, result}) => {
@@ -44,7 +53,12 @@ export function ReceiverViewSweepDialog({ manager }: { manager: ReturnType<typeo
   return <>
     <AppDialog open={manager.open} onOpenChange={manager.setOpen} title="시야각별 정밀해석" size="lg"
       help="각도마다 동일한 광원·재질·Ray 조건으로 Receiver 하나를 독립 배치해 순차 실행합니다. 자동 수렴은 각 각도에 따로 적용됩니다. 창을 닫아도 계산은 계속되며 결과 보기에서 완료된 각도의 Heatmap·경로를 비교하고 결과 파일을 저장할 수 있습니다. 원본 Case·Receiver 설정은 변경하지 않습니다."
-      footer={<><Button variant="outline" onClick={() => manager.setOpen(false)}>닫기</Button>{manager.isRunning ? <Button variant="destructive" disabled={manager.stopping} onClick={() => void manager.cancel()}>{manager.stopping ? '중단 처리 중' : '중단'}</Button> : null}<Button disabled={!reports.length} onClick={() => manager.setReportOpen(true)}>결과 보기</Button></>}>
+      footer={<>
+        <Button variant="outline" onClick={() => manager.setOpen(false)}>닫기</Button>
+        {manager.isRunning ? <Button variant="destructive" disabled={manager.stopping} onClick={() => void manager.cancel()}>{manager.stopping ? '중단 처리 중' : '중단'}</Button> : null}
+        {manager.canResume ? <Button variant="outline" disabled={manager.stopping} onClick={() => void manager.resume()}>이어서 실행</Button> : null}
+        <Button disabled={!reports.length} onClick={() => manager.setReportOpen(true)}>결과 보기</Button>
+      </>}>
       {state ? <div className="mb-2 flex items-start justify-between gap-3">
         <div role="status" className="min-w-0 space-y-1 text-sm">
           <div>{state.cases.filter((item) => item.status === 'completed').length} / {state.cases.length} 각도 · {formatReceiverViewSweepProgress(state.progress)} · {statusLabels[state.status]}</div>
@@ -63,6 +77,7 @@ export function ReceiverViewSweepDialog({ manager }: { manager: ReturnType<typeo
         return <tr key={item.caseId}><td className="py-2 text-left">{item.name}</td><td>{status}{item.error ? <div role="alert" className="max-w-52 text-destructive">{item.error}</div> : null}</td><td>{result?.flux.toExponential(3) ?? '—'}</td><td>{result?.hits.toLocaleString() ?? '—'}</td></tr>
       })}</tbody></table></div>
     </AppDialog>
-    {manager.reportOpen ? <RayTraceResultWindow open scene={manager.scene} result={latest?.result ?? null} reportCases={reports} onOpenChange={manager.setReportOpen} /> : null}
+    {manager.reportOpen ? <RayTraceResultWindow open scene={manager.scene} result={latest?.result ?? null} reportCases={reports}
+      enabledReceiverIdsForCase={() => enabledReceiverIds} onOpenChange={manager.setReportOpen} /> : null}
   </>
 }

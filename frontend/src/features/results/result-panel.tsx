@@ -24,11 +24,13 @@ import {
   rayPathFilterOrder,
   rayPathStyles,
 } from './ray-paths'
+import { receiverHeatmapGridChanged } from './receiver-heatmap-3d'
 
 interface ResultPanelProps {
   job?: RayTraceJob
   result?: RayTraceResult | null
   onOpenAnalysis(): void
+  onOpenReceiverViewReport?(): void
   onOpenLtValidation?(): void
 }
 
@@ -46,6 +48,7 @@ export function ResultPanel({
   job,
   result: suppliedResult,
   onOpenAnalysis,
+  onOpenReceiverViewReport,
   onOpenLtValidation,
 }: ResultPanelProps) {
   const [ltValidationOpen, setLtValidationOpen] = useState(false)
@@ -80,6 +83,7 @@ export function ResultPanel({
     workspaceSelectors.receiverHeatmap3dColorMode,
   )
   const actions = useWorkspaceStore(workspaceSelectors.actions)
+  const receivers = useWorkspaceStore(workspaceSelectors.receivers)
   const result =
     suppliedResult !== undefined
       ? suppliedResult
@@ -87,6 +91,11 @@ export function ResultPanel({
         ? job.result
         : undefined
   const paths = result?.stored_paths ?? []
+  const hasOutdatedHeatmap = result?.receivers.some((calculated) => {
+    const current = receivers.find((receiver) => receiver.receiver_id === calculated.receiver_id)
+    return current?.enabled && receiverHeatmapGridChanged(calculated, current) &&
+      result.receiver_grids.some((grid) => grid.receiver_id === calculated.receiver_id)
+  })
   const visiblePathCount = paths.reduce(
     (count, path) =>
       count + Number(isRayPathVisible(path, filters)),
@@ -188,15 +197,24 @@ export function ResultPanel({
               분석 결과 보기
             </Button>
           </>
-        ) : !job || job.status === 'completed' ? (
+        ) : !onOpenReceiverViewReport && (!job || job.status === 'completed') ? (
           <p className="rounded-lg border border-dashed border-border p-3 text-center text-xs leading-4 text-muted-foreground">
             Ray Tracing을 실행하거나 결과가 저장된 프로젝트를 열면
             결과와 저장 경로가 표시됩니다.
           </p>
         ) : null}
+        {onOpenReceiverViewReport ? (
+          <Button className="w-full" variant="outline" onClick={onOpenReceiverViewReport}>
+            <BarChart3 />
+            시야각별 결과 보기
+          </Button>
+        ) : null}
       </section>
 
       <section className="space-y-2 border-t border-border pt-3">
+        {hasOutdatedHeatmap ? <div role="status" className="text-xs text-amber-700 dark:text-amber-400">
+          Receiver 크기 또는 격자 변경 · 재해석 필요
+        </div> : null}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
             <Grid3X3 className="size-3.5" />

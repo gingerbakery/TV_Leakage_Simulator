@@ -99,6 +99,7 @@ interface ViewerWorkspaceProps {
   sceneErrorMessage?: string
   onCameraFrameChange?(frame: ViewerCameraFrame): void
   rayTraceResult?: RayTraceResult | null
+  receiverViewResults?: readonly { result: RayTraceResult }[]
   rayTraceResultOpen?: boolean
   onRayTraceResultOpenChange?(open: boolean): void
   editingComponentId?: number | null
@@ -117,6 +118,7 @@ export function ViewerWorkspace({
   sceneErrorMessage,
   onCameraFrameChange,
   rayTraceResult,
+  receiverViewResults,
   rayTraceResultOpen = false,
   onRayTraceResultOpenChange,
   editingComponentId,
@@ -135,9 +137,17 @@ export function ViewerWorkspace({
   const [surfaceTransparencyPercent, setSurfaceTransparencyPercent] =
     useState(0)
   const cadCases = useWorkspaceStore(workspaceSelectors.cadCases)
+  const highlightedRayPathSelection = useWorkspaceStore(workspaceSelectors.highlightedRayPathSelection)
   const activeCadCaseId = useWorkspaceStore(
     workspaceSelectors.activeCadCaseId,
   )
+  const highlightedResult = highlightedRayPathSelection
+    ? [
+        rayTraceResult,
+        cadCases.find((item) => item.caseId === activeCadCaseId)?.latestResult,
+        ...(receiverViewResults?.map(({ result }) => result) ?? []),
+      ].find((result) => result?.run_id === highlightedRayPathSelection.runId)
+    : undefined
   const reportCases = useMemo(
     () =>
       cadCases.flatMap((item) =>
@@ -701,6 +711,7 @@ export function ViewerWorkspace({
                     roiFaceIds={activeRoiFaceIds}
                     roiScopes={roiScopes}
                     rayTraceResult={rayTraceResult}
+                    highlightedRayTraceResult={highlightedResult}
                     editingComponentId={editingComponentId}
                     editingComponentMode={editingComponentMode}
                     onRoiBoxSelection={addBoxRoi}
@@ -808,6 +819,12 @@ export function ViewerWorkspace({
             scene={scene}
             componentNameOverrides={componentNameOverrides}
             roiFaceIds={activeRoiFaceIds}
+            enabledReceiverIdsForCase={(caseId) => {
+              const settings = caseId === activeCadCaseId
+                ? receivers
+                : cadCases.find((item) => item.caseId === caseId)?.workspaceState?.receivers
+              return settings && new Set(settings.filter((receiver) => receiver.enabled).map((receiver) => receiver.receiver_id))
+            }}
             reportCases={reportCases}
             onCaseMetadataChange={(caseId, name, note) =>
               actions.updateCadCaseMetadata(caseId, name, note)

@@ -99,6 +99,7 @@ import {
   receiverGridLuminanceValues,
   receiverHeatmap3dCommonPeak,
   receiverHeatmap3dRgba,
+  receiverHeatmapGridChanged,
 } from '@/features/results/receiver-heatmap-3d'
 import { receiverConeLuminanceMultiplier } from '@/features/results/receiver-heatmap'
 import {
@@ -214,6 +215,7 @@ interface ThreeViewerCanvasProps {
   roiFaceIds: number[]
   roiScopes: RoiScope[]
   rayTraceResult?: RayTraceResult | null
+  highlightedRayTraceResult?: RayTraceResult | null
   editingComponentId?: number | null
   editingComponentMode?: 'material' | 'transform' | null
   onRoiBoxSelection(result: RoiBoxSelectionResult): void
@@ -1880,6 +1882,7 @@ export function ThreeViewerCanvas({
   roiFaceIds,
   roiScopes,
   rayTraceResult,
+  highlightedRayTraceResult,
   editingComponentId,
   editingComponentMode,
   onRoiBoxSelection,
@@ -5788,13 +5791,18 @@ export function ThreeViewerCanvas({
       receivers.map((receiver) => [receiver.receiver_id, receiver]),
     )
     let displayedCount = 0
+    let outdatedCount = 0
     for (const receiver of rayTraceResult.receivers) {
       const workspaceReceiver = workspaceReceivers.get(receiver.receiver_id)
-      if (receiver.enabled === false || workspaceReceiver?.enabled === false) {
+      if (receiver.enabled === false || !workspaceReceiver?.enabled) {
         continue
       }
       const grid = grids.get(receiver.receiver_id)
       if (!grid) continue
+      if (workspaceReceiver && receiverHeatmapGridChanged(receiver, workspaceReceiver)) {
+        outdatedCount += 1
+        continue
+      }
       const luminanceMultiplier =
         receiverHeatmap3dBasis === 'cone'
           ? receiverConeLuminanceMultiplier(receiver.acceptance_angle_deg)
@@ -5840,7 +5848,7 @@ export function ThreeViewerCanvas({
       displayedCount += 1
     }
     onStatusMessage(
-      `Receiver Heatmap 3D · ${displayedCount}/${rayTraceResult.receiver_grids.length} displayed`,
+      `Receiver Heatmap 3D · ${displayedCount}/${rayTraceResult.receiver_grids.length} displayed${outdatedCount ? ` · ${outdatedCount}개 재해석 필요` : ''}`,
     )
   }, [
     onStatusMessage,
@@ -5866,10 +5874,10 @@ export function ThreeViewerCanvas({
     // does not remain visibly soft after tracing.
     runtime.restoreRenderQuality?.()
     clearGroup(runtime.rayPathRoot)
-    if (!rayTraceResult) return
+    if (!rayTraceResult && !highlightedRayTraceResult) return
 
     const visualization = buildRayPathVisualization(
-      rayTraceResult.stored_paths,
+      rayTraceResult?.stored_paths ?? [],
       rayPathDisplayFilters,
       rayPathDisplayLimit,
     )
@@ -5907,13 +5915,14 @@ export function ThreeViewerCanvas({
       lines.renderOrder = 84
       runtime.rayPathRoot.add(lines)
     }
+    const selectedResult = highlightedRayTraceResult ?? rayTraceResult
     if (
-      highlightedRayPathSelection?.runId === rayTraceResult.run_id &&
+      selectedResult && highlightedRayPathSelection?.runId === selectedResult.run_id &&
       highlightedRayPathSelection.pathIndices.length > 0
     ) {
       const positions: number[] = []
       for (const pathIndex of highlightedRayPathSelection.pathIndices) {
-        const path = rayTraceResult.stored_paths[pathIndex]
+        const path = selectedResult.stored_paths[pathIndex]
         if (!path || path.length < 2) continue
         for (let index = 1; index < path.length; index += 1) {
           positions.push(...path[index - 1].point, ...path[index].point)
@@ -5947,7 +5956,7 @@ export function ThreeViewerCanvas({
     onStatusMessage(
       `Ray paths · ${visualization.renderedPathCount}/${visualization.visiblePathCount} displayed · ${visualization.totalPathCount} stored`,
     )
-  }, [highlightedRayPathSelection, onStatusMessage, rayPathDisplayFilters, rayPathDisplayLimit, rayTraceResult, sectionView.enabled])
+  }, [highlightedRayPathSelection, highlightedRayTraceResult, onStatusMessage, rayPathDisplayFilters, rayPathDisplayLimit, rayTraceResult, sectionView.enabled])
 
   const showFullViewPip =
     !roiBoxSelectionArmed &&

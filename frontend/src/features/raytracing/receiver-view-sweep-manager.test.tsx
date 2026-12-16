@@ -24,8 +24,8 @@ it('shows the active phase and processed rays when overall progress would round 
   }
   const manager: React.ComponentProps<typeof ReceiverViewSweepDialog>['manager'] = {
     open: true, setOpen: vi.fn(), reportOpen: false, setReportOpen: vi.fn(),
-    reports: [], error: '', stopping: false, scene: undefined, isRunning: true,
-    run: vi.fn(), cancel: vi.fn(),
+    reports: [], error: '', stopping: false, scene: undefined, sourceCaseId: null, isRunning: true,
+    run: vi.fn(), cancel: vi.fn(), resume: vi.fn(), canResume: false,
     state: { batchId: 'sweep', status: 'running', currentCaseId: current.caseId,
       progress: current.progress / 2, startedAt, completedAt: null,
       cases: [current, { ...current, caseId: 'next', name: '14° / 10°', status: 'pending' }] },
@@ -65,4 +65,14 @@ it('keeps the queue alive when the progress window closes and stops it explicitl
   expect(mocks.startRayTrace).toHaveBeenCalledOnce()
   expect(mocks.stopRayTrace).toHaveBeenCalledWith('angle-job')
   expect(workspaceStore.getState().batchRayTraceActive).toBe(false)
+  expect(result.current.canResume).toBe(true)
+  const originalScope = mocks.startRayTrace.mock.calls[0][0].resume_scope
+  expect(originalScope).toMatch(/^batch:/)
+  act(() => { running = result.current.resume() })
+  await waitFor(() => expect(mocks.startRayTrace).toHaveBeenCalledTimes(2))
+  expect(mocks.startRayTrace.mock.calls[1][0].resume_scope).toBe(originalScope)
+  await act(async () => { await result.current.cancel(); await running! })
+  act(() => actions.setRayTraceConfig({ ...workspaceStore.getState().rayTraceConfig, auto_convergence: true }))
+  await act(async () => { await result.current.resume() })
+  expect(mocks.startRayTrace).toHaveBeenCalledTimes(2)
 })

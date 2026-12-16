@@ -105,6 +105,7 @@ export interface BatchRayTracingControllerOptions {
   getAuxiliaryBlockers?(snapshot: CadCaseRayTraceSnapshot): AuxiliaryBlockers
   /** Scene already loaded for the first input's CAD source. */
   initialScene?: ScenePayload
+  resumeCustomCases?: boolean
   /** Execution-owned detached inputs may share immutable libraries (e.g. an
    * angle sweep). The owner also validates freshness and stores results, so
    * the general Case store does not clone the library/result for every view. */
@@ -570,12 +571,14 @@ export function createBatchRayTracingController(
         if (
           previousCase &&
           previousCase.sceneIdentity === sceneIdentity &&
-          options.store.getState().actions.validateCadCaseRayTraceSetup(
-            snapshot.caseId,
-            snapshot.setupHash,
-          ) === 'current' &&
-          options.store.getState().cadCases.find((item) => item.caseId === snapshot.caseId)
-            ?.latestResult?.run_id === previousCase.state.runId
+          (options.caseSource
+            ? options.caseSource.validate(snapshot) === 'current'
+            : options.store.getState().actions.validateCadCaseRayTraceSetup(
+                snapshot.caseId,
+                snapshot.setupHash,
+              ) === 'current' &&
+              options.store.getState().cadCases.find((item) => item.caseId === snapshot.caseId)
+                ?.latestResult?.run_id === previousCase.state.runId)
         ) {
           updateCase(snapshot.caseId, { ...previousCase.state, name: snapshot.name })
           continue
@@ -858,7 +861,7 @@ export function createBatchRayTracingController(
     if (!continuing) {
       checkpoint = null
       completedCases.clear()
-      resumeScope = options.caseSource || options.getAuxiliaryBlockers
+      resumeScope = (options.caseSource || options.getAuxiliaryBlockers) && !options.resumeCustomCases
         ? null
         : `batch:${now()}:${Math.random().toString(36).slice(2)}`
     }

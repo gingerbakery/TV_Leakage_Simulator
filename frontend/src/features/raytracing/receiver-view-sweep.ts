@@ -26,10 +26,31 @@ export function formatReceiverViewSweepProgress(progress: number) {
 /** Isolated virtual Cases reuse the existing serialized, cancellable Batch runner. */
 export function createReceiverViewSweepController(options: ReceiverViewSweepOptions) {
   let controller: ReturnType<typeof createBatchRayTracingController> | null = null
+  let continuation: { caseIds: string[]; isCurrent: () => boolean } | null = null
   let running = false
+  const canResume = () => !running && Boolean(continuation?.isCurrent())
+  const execute = async (caseIds: string[]) => {
+    const state = options.store.getState()
+    if (running || state.singleRayTraceRun || state.batchRayTraceActive) throw new Error('다른 해석이 실행 중입니다.')
+    running = true
+    state.actions.setBatchRayTraceActive(true)
+    try {
+      const result = await controller!.run(caseIds)
+      if (result.status !== 'cancelled') continuation = null
+      return result
+    } finally {
+      running = false
+      options.store.getState().actions.setBatchRayTraceActive(false)
+    }
+  }
   return {
     isRunning: () => running,
+    canResume,
     cancel: async () => { await controller?.cancel() },
+    async resume() {
+      if (!canResume() || !continuation) throw new Error('중단된 해석의 Case 또는 설정을 확인하세요.')
+      return execute(continuation.caseIds)
+    },
     async run(receiverId: string, scene: ScenePayload) {
       const state = options.store.getState()
       if (running || state.singleRayTraceRun || state.batchRayTraceActive) throw new Error('다른 해석이 실행 중입니다.')
@@ -57,6 +78,7 @@ export function createReceiverViewSweepController(options: ReceiverViewSweepOpti
       controller = createBatchRayTracingController({
         store: staged, pollIntervalMs: options.pollIntervalMs,
         initialScene: scene,
+        resumeCustomCases: true,
         caseSource: {
           snapshot: (ids) => { const wanted = new Set(ids); return snapshots.filter((snapshot) => wanted.has(snapshot.caseId)) },
           validate: validateSource,
@@ -75,10 +97,9 @@ export function createReceiverViewSweepController(options: ReceiverViewSweepOpti
         } },
         onStateChange: (next) => options.onStateChange?.(next, reports),
       })
-      running = true
-      state.actions.setBatchRayTraceActive(true)
-      try { return await controller.run(cases.map((item) => item.caseId)) }
-      finally { running = false; controller = null; options.store.getState().actions.setBatchRayTraceActive(false) }
+      const caseIds = cases.map((item) => item.caseId)
+      continuation = { caseIds, isCurrent: () => options.store.getState().activeCadCaseId === source.caseId && validateSource() === 'current' }
+      return execute(caseIds)
     },
   }
 }

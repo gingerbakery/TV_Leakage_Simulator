@@ -1,4 +1,4 @@
-import type { RayTraceResult, ReceiverGrid } from '@/api'
+import type { RayTraceResult, ReceiverGrid, ReceiverSpec } from '@/api'
 
 import {
   receiverHeatmapColor,
@@ -10,6 +10,13 @@ export type ReceiverHeatmap3dColorMode = 'color' | 'mono'
 export interface ReceiverHeatmap3dScale {
   minNit: number
   maxNit: number
+}
+
+export function receiverHeatmapGridChanged(calculated: ReceiverSpec, current: ReceiverSpec): boolean {
+  return calculated.width_mm !== current.width_mm ||
+    calculated.height_mm !== current.height_mm ||
+    calculated.resolution[0] !== current.resolution[0] ||
+    calculated.resolution[1] !== current.resolution[1]
 }
 
 export function receiverGridLuminanceValues(

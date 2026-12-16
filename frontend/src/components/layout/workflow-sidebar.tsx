@@ -95,6 +95,7 @@ interface WorkflowSidebarProps {
   receiverViewSweepRunning?: boolean
   onRayObjectEditRequestHandled?(): void
   onOpenRayTraceResult(): void
+  onOpenReceiverViewReport?(): void
   onOpenLtValidation?(): void
   onEditMaterial(request: ComponentEditorRequest): void
   onEditTransform(request: ComponentEditorRequest): void
@@ -267,6 +268,7 @@ export function WorkflowSidebar({
   receiverViewSweepRunning,
   onRayObjectEditRequestHandled,
   onOpenRayTraceResult,
+  onOpenReceiverViewReport,
   onOpenLtValidation,
   onEditMaterial,
   onEditTransform,
@@ -451,6 +453,7 @@ export function WorkflowSidebar({
           job={rayTraceJob}
           result={rayTraceResult}
           onOpenAnalysis={onOpenRayTraceResult}
+          onOpenReceiverViewReport={onOpenReceiverViewReport}
           onOpenLtValidation={onOpenLtValidation}
         />
       )
