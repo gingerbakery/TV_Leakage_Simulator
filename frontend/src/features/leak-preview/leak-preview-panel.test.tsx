@@ -35,6 +35,7 @@ it('prepares the candidate with existing emitters and removes local forward prep
     emission_direction: 'forward' as const, normal_flip: false, luminance_nit: 812, ray_count: 42_000 }
   const other = createDatumEmitter('unrelated', [45, 45, -5], [0, 0, 0])
   const candidate = { ...saved.candidates[0], center: [30, 20, 0] as [number, number, number],
+    uAxis: [1, 0, 0] as [number, number, number], vAxis: [0, 1, 0] as [number, number, number],
     representativePath: [[30, 20, -5], [30, 20, 0], [30, 20, -20]] as [number, number, number][],
     observerEvidence: { axis: 'neg_z' as const, stepDeg: 1, horizontalDeg: 0, verticalDeg: 0,
       directCount: 0, reflectedCount: 1, direction: [0, 0, -1] as [number, number, number],
@@ -58,12 +59,45 @@ it('prepares the candidate with existing emitters and removes local forward prep
   const state = workspaceStore.getState()
   expect(onOpenPrecision).toHaveBeenCalledTimes(2)
   expect(leakPreviewStore.getState().result).toBe(saved.result)
-  expect(state.roiScopes).toHaveLength(1)
+  expect(state.roiScopes).toMatchObject([{ emissionOnly: true }])
+  const receiver = state.receivers[0]
+  expect(receiver).toMatchObject({ width_mm: 12, height_mm: 12, view_distance_mm: 1 })
+  const request = buildRayTraceRequest({ scene, projectName: 'Preview precision', emitters: state.emitters,
+    receivers: state.receivers, roiScopes: state.roiScopes, materialAssignments: [],
+    transformRules: [], excludedComponentIds: [], deletedComponentIds: [], config: state.rayTraceConfig })
+  expect(request.analysis_roi).toMatchObject({ emission_only: true, face_indices: [] })
+  expect(request.roi_faces).toBeUndefined()
   expect(state.emitters).toEqual(originals)
   expect(state.receivers).toHaveLength(1)
 })
 
+it('prepares both Face emission directions and preserves an edited Aim on repeated preparation', () => {
+  const scene = createSceneFixture()
+  const saved = createSavedLeakPreviewFixture()
+  const { actions } = workspaceStore.getState()
+  actions.addCadCase({ path: 'face-source.step', displayName: 'Face source' })
+  render(<AppProviders><LeakPreviewPanel scene={scene} onOpenPrecision={() => undefined} /></AppProviders>)
+  act(() => {
+    leakPreviewStore.getState().setSourceFaceIds([0])
+    leakPreviewStore.getState().setDetection(saved.result, saved.points, saved.candidates)
+    leakPreviewStore.getState().selectCandidate(saved.candidates[0].id)
+  })
+  const prepare = screen.getByRole('button', { name: '정밀해석 준비' })
+  fireEvent.click(prepare)
+  const [forward, reverse] = workspaceStore.getState().emitters
+  expect(forward).toMatchObject({ face_indices: [0], emission_direction: 'forward', power_mode: 'total', power_lumen: .5 })
+  expect(reverse).toMatchObject({ face_indices: [0], emission_direction: 'reverse', power_mode: 'total', power_lumen: .5 })
+  const aim = { enabled: true, mode: 'sphere', shape: 'rectangle', center: [0, 0, 3], u_axis: [1, 0, 0],
+    v_axis: [0, 1, 0], width_mm: 1, height_mm: 1, radius_mm: 1, show_in_viewer: true,
+    distribution: 'uniform_solid_angle', power_reference: 'aim_region', sphere_upper_deg: 5, sphere_lower_deg: 15 } as const
+  act(() => actions.upsertEmitter({ ...forward, aim: { ...aim, center: [...aim.center], u_axis: [...aim.u_axis], v_axis: [...aim.v_axis] } }))
+  fireEvent.click(prepare)
+  expect(workspaceStore.getState().emitters).toHaveLength(2)
+  expect(workspaceStore.getState().emitters.find(emitter => emitter.emitter_id === forward.emitter_id)?.aim).toEqual(aim)
+})
+
 it('shows display filters before the first precision search and preserves their settings for later results', () => {
+  act(() => leakPreviewStore.getState().setObserver({ measurement: 'radiance' }))
   render(<AppProviders><LeakPreviewPanel scene={createSceneFixture()} onOpenPrecision={() => undefined} /></AppProviders>)
   fireEvent.change(screen.getByRole('combobox', { name: 'Preview 검색 모드' }), { target: { value: 'full_detail' } })
   expect(screen.getByRole('region', { name: 'Leak 표시 필터' })).toBeTruthy()
@@ -133,9 +167,10 @@ it('keeps Point rows on one line and puts coordinates and grouping inside closed
 })
 
 it('shows measured below-threshold diagnostics instead of treating all zero lists as zero light', () => {
+  act(() => leakPreviewStore.getState().setObserver({ measurement: 'radiance' }))
   const result = createRayTraceResultFixture()
   result.metrics._observer_probe_summary = { contract:'observer_radiance_parallel_v1', measure:'luminance_cd_m2', execution_backend:'cpu',
-    calibration_state:'uncalibrated', limitations:['finite_sampling'], settings:{...defaultObserverSettings,resolution:8,min_luminance_nit:.01},
+    calibration_state:'uncalibrated', limitations:['finite_sampling'], settings:{...defaultObserverSettings,measurement:'radiance',resolution:8,min_luminance_nit:.01},
     attempted_count:64,planned_count:64,direct_count:0,reflected_count:0,excluded_count:0,depth_limited_count:0,
     complete:true,stopped:false,runtime_sec:0,views:[],cells:[],filtered_count:8,positive_before_threshold_count:8,
     peak_luminance_before_threshold_nit:.005,photometric_diagnostics_scope:'finalized_cells_after_allowed_regions' }
@@ -247,6 +282,7 @@ it.each([true, false])('opens path validation details and handles a missing repl
 })
 
 it('keeps a saved precision result when serialization changes only object key order', async () => {
+  act(() => leakPreviewStore.getState().setObserver({ measurement: 'radiance' }))
   workspaceStore.getState().actions.addCadCase({ path: 'saved-precision.step', displayName: 'Saved precision' })
   mocks.start.mockResolvedValue({ job_id: 'saved-precision' })
   const scene = createSceneFixture()
@@ -283,6 +319,7 @@ it('keeps a saved precision result when serialization changes only object key or
 })
 
 it.each(['resume', 'restart', 'changed'] as const)('handles a stopped radiance Preview: %s', async (action) => {
+  act(() => leakPreviewStore.getState().setObserver({ measurement: 'radiance' }))
   workspaceStore.getState().actions.addCadCase({ path: 'resume.step', displayName: 'Resume' })
   mocks.start.mockResolvedValueOnce({ job_id: 'paused-preview' }).mockResolvedValueOnce({ job_id: 'next-preview' })
   const scene = createSceneFixture()
@@ -297,7 +334,7 @@ it.each(['resume', 'restart', 'changed'] as const)('handles a stopped radiance P
   // Forward tracing may stop before the observer has committed its first sample.
   result.metrics._observer_probe_summary = { contract: 'observer_radiance_parallel_v1', measure: 'luminance_cd_m2',
     execution_backend: 'cpu', calibration_state: 'uncalibrated', limitations: ['finite_sampling', 'forward_incomplete', 'partial_result'],
-    settings: { ...defaultObserverSettings, resolution: 8 }, attempted_count: 0, planned_count: 128,
+    settings: { ...defaultObserverSettings, measurement: 'radiance', resolution: 8 }, attempted_count: 0, planned_count: 128,
     direct_count: 0, reflected_count: 0, excluded_count: 0, depth_limited_count: 0,
     complete: false, stopped: true, runtime_sec: 0, views: [], cells: [] }
   mocks.job = { job_id: 'paused-preview', status: 'completed', phase: 'stopped', resume_available: true,
@@ -320,10 +357,11 @@ it.each(['resume', 'restart', 'changed'] as const)('handles a stopped radiance P
 })
 
 it('sorts radiance views by brightness and preserves the selected angle when sorting changes', () => {
+  act(() => leakPreviewStore.getState().setObserver({ measurement: 'radiance' }))
   const scene=createSceneFixture(),result=createRayTraceResultFixture()
   result.metrics._observer_probe_summary={contract:'observer_radiance_parallel_v1',measure:'luminance_cd_m2',
     execution_backend:'cpu',calibration_state:'uncalibrated',limitations:['finite_sampling'],
-    settings:{...defaultObserverSettings,resolution:8},attempted_count:128,planned_count:128,
+    settings:{...defaultObserverSettings,measurement:'radiance',resolution:8},attempted_count:128,planned_count:128,
     direct_count:2,reflected_count:0,excluded_count:0,depth_limited_count:0,complete:true,stopped:false,runtime_sec:0,
     views:[-20,20].map((horizontal_deg,i) => ({horizontal_deg,vertical_deg:0,direct_count:1,reflected_count:0,
       direction:[0,0,-1],observer_center:[0,0,-10],u_axis:[1,0,0],v_axis:[0,1,0],spacing_mm:[1,1],peak_luminance_nit:i?10:5})),
@@ -340,6 +378,7 @@ it('sorts radiance views by brightness and preserves the selected angle when sor
 })
 
 it('rejects an old count-only server response when the user requested radiance', async () => {
+  act(() => leakPreviewStore.getState().setObserver({ measurement: 'radiance' }))
   workspaceStore.getState().actions.addCadCase({ path: 'radiance.step', displayName: 'Radiance' })
   mocks.start.mockResolvedValue({ job_id: 'old-server' })
   const scene=createSceneFixture()
@@ -404,6 +443,7 @@ it('starts a full hemisphere search and hides unused local angles', async () => 
 })
 
 it('starts a fixed-spacing whole-model search using precision geometry and the configured reflection depth', async () => {
+  act(() => leakPreviewStore.getState().setObserver({ measurement: 'radiance' }))
   const actions = workspaceStore.getState().actions
   actions.addCadCase({ path: 'full.step', displayName: 'Full' })
   actions.upsertEmitter(createDatumEmitter('emitter_001', [30,30,10], [0,0,0]))
@@ -673,7 +713,7 @@ it('enables Ray Tracing datum emitters and starts a BSDF Preview using CPU Sourc
   const existing = screen.getByRole('button', { name: '기존 Emitter 사용' }) as HTMLButtonElement
   expect(existing.disabled).toBe(false)
   fireEvent.click(existing)
-  expect((screen.getByLabelText('Preview 검출 방식') as HTMLSelectElement).value).toBe('escape_directions')
+  expect(screen.queryByLabelText('Preview 검출 방식')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Run Leak Preview' }))
   await waitFor(() => expect(mocks.start).toHaveBeenCalledOnce())
   const request = mocks.start.mock.calls[0][0].request

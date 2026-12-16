@@ -8,7 +8,7 @@ it('binds an individual grouped observation to its own angle, path and Receiver 
   const scene = createSceneFixture(), result = createRayTraceResultFixture()
   result.metrics._observer_probe_summary = {
     contract:'observer_radiance_parallel_v1',measure:'luminance_cd_m2',execution_backend:'cpu',calibration_state:'uncalibrated',limitations:['finite_sampling'],
-    settings:{...defaultObserverSettings,resolution:8,min_luminance_nit:0},attempted_count:2,planned_count:2,direct_count:1,reflected_count:1,excluded_count:0,depth_limited_count:0,complete:true,stopped:false,runtime_sec:0,
+    settings:{...defaultObserverSettings,measurement:'radiance',resolution:8,min_luminance_nit:0},attempted_count:2,planned_count:2,direct_count:1,reflected_count:1,excluded_count:0,depth_limited_count:0,complete:true,stopped:false,runtime_sec:0,
     views:[{horizontal_deg:0,vertical_deg:0,direction:[0,0,1],observer_center:[0,0,10],u_axis:[1,0,0],v_axis:[0,1,0],spacing_mm:[1,1],direct_count:1,reflected_count:0},
       {horizontal_deg:45,vertical_deg:0,direction:[Math.SQRT1_2,0,Math.SQRT1_2],observer_center:[11,0,10],u_axis:[Math.SQRT1_2,0,-Math.SQRT1_2],v_axis:[0,1,0],spacing_mm:[1,1],direct_count:0,reflected_count:1}],
     cells:[{view_index:0,row:0,column:0,position:[0,0,-5],representative_path:[[0,0,-5],[0,0,10]],path_validation:{status:'valid'},luminance_nit:1,sample_count:1,direct_count:1,reflected_count:0,min_depth:0,max_depth:0,aperture:{contract:'bounded_planar_opening_v1',id:'same-hole',position:[0,0,0],exterior_shell_certified:false}},

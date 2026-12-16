@@ -38,7 +38,7 @@ export const allLeakPreviewDirections: LeakPreviewDirection[] = [
 
 export const leakPreviewRoiOffsetMm = 5
 export const leakPreviewRoiMinimumSizeMm = 30
-export const leakPreviewReceiverDistanceMm = 3
+export const leakPreviewReceiverDistanceMm = 1
 // Keep the generated Receiver inside the ROI footprint, with 2 mm clearance
 // from each edge instead of placing its bins on the clipping boundary.
 export const leakPreviewReceiverOffsetMm = 2
@@ -95,7 +95,7 @@ export interface LeakPreviewObserverSettings {
 }
 
 export const defaultObserverSettings: LeakPreviewObserverSettings = {
-  measurement: 'radiance', min_luminance_nit: .01, refine_angles: true,
+  measurement: 'paths', min_luminance_nit: .01, refine_angles: true,
   search_mode: 'preview', spacing_mm: 2,
   enabled: false, sampling: 'balanced', horizontal_deg: 85, vertical_deg: 0, range_deg: 1, step_deg: 1,
   resolution: 64, samples_per_cell: 2,
@@ -530,6 +530,7 @@ function previewEmitter(
     ...createFaceEmitter(id, faceIds),
     ...(componentIds.length > 0 ? { source_component_ids: componentIds } : {}),
     normal_flip: normalFlip,
+    emission_direction: normalFlip ? 'reverse' : 'forward',
     power_mode: 'total',
     power_lumen: 0.5,
     luminance_nit: undefined,
@@ -570,6 +571,15 @@ export function createLeakPreviewBodyEmitters(
   }))
 }
 
+export function createPreviewCadEmitters(scene: ScenePayload, faceIds: number[], componentIds: number[], rayCount: number): EmitterSpec[] {
+  if (componentIds.length) return createLeakPreviewBodyEmitters(scene, componentIds, [], rayCount)
+  const perSide = Math.max(1, Math.floor(rayCount / 2))
+  return [
+    previewEmitter('__leak_preview_source_a', faceIds, [], false, perSide),
+    previewEmitter('__leak_preview_source_b', faceIds, [], true, rayCount - perSide),
+  ]
+}
+
 export function buildLeakPreviewRequest({
   scene,
   sourceFaceIds,
@@ -599,7 +609,6 @@ export function buildLeakPreviewRequest({
     deep: { rayCount: 1_000_000, maxDepth: 20 },
   }[quality]
   const totalRays = qualityConfig.rayCount
-  const perSide = Math.max(1, Math.floor(totalRays / 2))
   const baseConfig: RayTraceConfigRequest = {
     ray_count: totalRays,
     max_depth: fullDetail ? maxDepth ?? 20 : qualityConfig.maxDepth,
@@ -648,18 +657,7 @@ export function buildLeakPreviewRequest({
     projectName: 'Whole Set Leak Preview',
     emitters: selectedEmitters
       ? selectedEmitters.map((emitter, index) => ({ ...structuredClone(emitter), ray_count: rayCounts[index] }))
-      : sourceComponentIds.length > 0
-      ? createLeakPreviewBodyEmitters(
-          scene,
-          sourceComponentIds,
-          transformRules,
-          totalRays,
-          true,
-        )
-      : [
-          previewEmitter('__leak_preview_source_a', sourceFaceIds, [], false, perSide),
-          previewEmitter('__leak_preview_source_b', sourceFaceIds, [], true, totalRays - perSide),
-        ],
+      : createPreviewCadEmitters(scene, sourceFaceIds, sourceComponentIds, totalRays),
     receivers: directional ? createEscapeEnclosureReceivers(scene, transformRules) : createLeakPreviewReceivers(scene, transformRules, directions),
     materialAssignments,
     transformRules,
@@ -804,8 +802,6 @@ function candidateClipBox(
   const uPadding = cellWidth / 2 + leakPreviewRoiOffsetMm
   const vPadding = cellHeight / 2 + leakPreviewRoiOffsetMm
   for (const cell of cluster) {
-    // The Receiver remains 3 mm outside the product envelope. Include that
-    // measurement plane in the ROI volume without moving it into the CAD.
     for (const depth of [-leakPreviewReceiverDistanceMm - 1, modelDepth]) {
       for (const u of [-uPadding, uPadding]) {
         for (const v of [-vPadding, vPadding]) {
@@ -1627,7 +1623,7 @@ export function createCandidateReceiver(
   index: number,
   scene?: ScenePayload,
   transforms: ComponentTransformRule[] = [],
-  receiverMarginMm = 1,
+  receiverMarginMm = 5,
 ): ReceiverSpec {
   if (candidate.observerEvidence && scene) {
     const evidence = candidate.observerEvidence
@@ -1684,8 +1680,8 @@ export function createCandidateReceiver(
   const uBounds = axisBounds[uDimension] ?? [candidate.center[0] - candidate.widthMm / 2, candidate.center[0] + candidate.widthMm / 2]
   const vBounds = axisBounds[vDimension] ?? [candidate.center[1] - candidate.heightMm / 2, candidate.center[1] + candidate.heightMm / 2]
   const footprint = scene ? candidate.detectedFootprint : undefined
-  const widthMm = footprint ? Math.max(1, footprint.widthMm) + 2 : Math.max(1, uBounds[1] - uBounds[0] - leakPreviewReceiverOffsetMm * 2)
-  const heightMm = footprint ? Math.max(1, footprint.heightMm) + 2 : Math.max(1, vBounds[1] - vBounds[0] - leakPreviewReceiverOffsetMm * 2)
+  const widthMm = footprint ? Math.max(1, footprint.widthMm) + 2 * receiverMarginMm : Math.max(1, uBounds[1] - uBounds[0] - leakPreviewReceiverOffsetMm * 2)
+  const heightMm = footprint ? Math.max(1, footprint.heightMm) + 2 * receiverMarginMm : Math.max(1, vBounds[1] - vBounds[0] - leakPreviewReceiverOffsetMm * 2)
   const pixelSize = Math.max(widthMm, heightMm) / 40
   const centeredOnRoi = [...candidate.center] as Vec3
   if (uDimension >= 0) centeredOnRoi[uDimension] = (uBounds[0] + uBounds[1]) / 2
@@ -1727,44 +1723,26 @@ export function createCandidateReceiver(
   }
 }
 
-/** Include the actual preview emission surfaces, in world coordinates. */
-export function candidateRoiWithSources(scene: ScenePayload, candidate: LeakPreviewCandidate,
-  emitters: EmitterSpec[], transforms: ComponentTransformRule[] = []): RoiClipBox {
-  const clip: RoiClipBox = { ...candidate.clipBox, plane: 'xy', zUnbounded: true }
+/** Keep the candidate neighborhood and the known optical path in the same world-space cut. */
+export function candidatePrecisionRoi(scene: ScenePayload, candidate: LeakPreviewCandidate,
+  transforms: ComponentTransformRule[] = []): RoiClipBox {
   const bounds = getLeakPreviewBounds(scene, transforms)
-  clip.zMin = Math.min(clip.zMin ?? Infinity, bounds.center[2] - bounds.size[2] / 2 - 0.01)
-  clip.zMax = Math.max(clip.zMax ?? -Infinity, bounds.center[2] + bounds.size[2] / 2 + 0.01)
-  const transform = createLeakPreviewPointTransform(scene, transforms)
-  const include = (point: Vec3) => {
-    clip.xMin = Math.min(clip.xMin, point[0] - 0.01)
-    clip.xMax = Math.max(clip.xMax, point[0] + 0.01)
-    clip.yMin = Math.min(clip.yMin, point[1] - 0.01)
-    clip.yMax = Math.max(clip.yMax, point[1] + 0.01)
-    clip.zMin = Math.min(clip.zMin ?? Infinity, point[2] - 0.01)
-    clip.zMax = Math.max(clip.zMax ?? -Infinity, point[2] + 0.01)
+  const evidence = candidate.observerEvidence
+  const footprint = candidate.detectedFootprint
+  const center = evidence?.footprintCenter ?? footprint?.center ?? candidate.center
+  const width = evidence?.footprintWidthMm ?? footprint?.widthMm ?? candidate.widthMm
+  const height = evidence?.footprintHeightMm ?? footprint?.heightMm ?? candidate.heightMm
+  const corners = [-1, 1].flatMap(u => [-1, 1].map(v => addScaled(
+    addScaled(center, candidate.uAxis, u * width / 2), candidate.vAxis, v * height / 2)))
+  const path = candidate.representativePath?.slice(0, -1) ?? []
+  const margin = 30
+  const extent = (axis: number, edge: typeof Math.min, padding: number) =>
+    edge(edge(...corners.map(point => point[axis])) + padding,
+      ...path.map(point => point[axis] + Math.sign(padding) * .01))
+  return {
+    plane: 'xy', zUnbounded: true,
+    xMin: extent(0, Math.min, -margin), xMax: extent(0, Math.max, margin),
+    yMin: extent(1, Math.min, -margin), yMax: extent(1, Math.max, margin),
+    zMin: bounds.minimum[2] - .01, zMax: bounds.maximum[2] + .01,
   }
-  for (const emitter of emitters.filter((item) => item.enabled)) {
-    if (emitter.emitter_type === 'face') {
-      const sourceComponents = new Set(emitter.source_component_ids ?? [])
-      const faceIds = new Set([...emitter.face_indices, ...scene.mesh.face_component_ids.flatMap((id, index) =>
-        id != null && sourceComponents.has(id) ? [index] : [])])
-      for (const faceId of faceIds) {
-        const component = scene.mesh.face_component_ids[faceId]
-        for (const vertexId of scene.mesh.faces[faceId] ?? []) {
-          const vertex = scene.mesh.vertices[vertexId]
-          if (vertex) include(component == null ? vertex : transform(component, vertex))
-        }
-      }
-    } else if (emitter.surface_construction === 'polygon_auto' && emitter.polygon_vertices?.length) {
-      emitter.polygon_vertices.forEach(include)
-    } else if (emitter.center && emitter.width_mm != null && emitter.height_mm != null) {
-      const uAxis = normalized(emitter.u_axis ?? [1, 0, 0])
-      const rawV = emitter.v_axis ?? [0, 1, 0]
-      const vAxis = normalized(subtract(rawV, addScaled([0, 0, 0], uAxis, dot(rawV, uAxis))))
-      for (const u of [-1, 1]) for (const v of [-1, 1]) include(addScaled(addScaled(
-        emitter.center, uAxis, u * emitter.width_mm / 2),
-        vAxis, v * emitter.height_mm / 2))
-    }
-  }
-  return clip
 }

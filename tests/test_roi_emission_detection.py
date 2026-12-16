@@ -45,6 +45,21 @@ class RoiEmissionDetectionTests(unittest.TestCase):
         self.assertGreater(result.receiver_hit_count, 0)
         self.assertLess(result.receiver_hit_count, 256)
 
+    def test_emission_only_preserves_cut_power_and_accepts_hits_outside_roi(self):
+        scene, payload = setup()
+        payload["analysis_roi"].update(emission_only=True, face_indices=[])
+        payload["emitters"][0]["aim"].update(sphere_upper_deg=44, sphere_lower_deg=46)
+        trace = build_direct_trace_input(scene, payload)
+        self.assertFalse(trace.analysis_roi["detection_boxes"])
+        self.assertTrue(trace.analysis_roi["context_geometry_retained"])
+        self.assertAlmostEqual(trace.emitters[0].power_lumen, 4.)
+        result = run_direct_ray_trace(trace)
+        self.assertGreater(result.receiver_hit_count, 0)
+        self.assertTrue(any(
+            abs(path[-1].point[0]) > 1 or abs(path[-1].point[1]) > 1
+            for path in result.stored_paths if path[-1].point[2] == 2.
+        ))
+
     def test_unbounded_z_retains_distant_plane_sources_and_xy_crop(self):
         scene, payload = setup()
         box = payload["analysis_roi"]["clip_boxes"][0]

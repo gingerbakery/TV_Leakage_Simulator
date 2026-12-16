@@ -770,6 +770,9 @@ export function rayObjectDisplayName(
 ): string {
   const label = displayName?.trim() || objectId.trim()
   if (kind === 'emitter' && objectId === LOCAL_FORWARD_EMITTER_ID) return '국부 집중 Emitter'
+  if (kind === 'emitter' && /^preview_emitter_\d+$/.test(objectId)) {
+    return `Preview Emitter ${Number(objectId.slice('preview_emitter_'.length))}`
+  }
   const match = new RegExp(`^${kind}[\\s_-]*0*(\\d+)$`, 'i').exec(label)
   const kindLabel = kind === 'emitter' ? 'Emitter' : 'Receiver'
   if (match) return `${kindLabel} ${Number(match[1])}`
@@ -1131,14 +1134,17 @@ export function buildRayTraceRequest({
   const deleted = new Set(deletedComponentIds)
   // Observer-discovered paths can reflect/occlude far outside the local ROI.
   // Keep the full transport scene instead of silently inventing open paths.
-  const hasObserverRoi = roiScopes.some((scope) => scope.active && scope.observerView) || receivers.some((receiver) => receiver.enabled && receiver.view_angles)
+  const emissionOnly = !focused && roiScopes.some((scope) => scope.active && scope.emissionOnly)
+  const retainContextGeometry = emissionOnly || roiScopes.some((scope) => scope.active && scope.observerView) ||
+    receivers.some((receiver) => receiver.enabled && receiver.view_angles)
   // Local forward detection is bounded by its receiver. Applying the inspection
   // ROI to the trace would also clip the upstream emission surface and sensor.
   const detectionBoxes = focused ? [] : activeRoiClipBoxes(roiScopes.filter(scope => scope.detectionOnly))
   const detectionOnly = detectionBoxes.length > 0
   const analysisRoiFaces = focused || detectionOnly ? [] : activeRoiFaces(roiScopes, deleted)
-  const roiFaces = hasObserverRoi ? [] : analysisRoiFaces
-  const roiClipBoxes = detectionOnly ? detectionBoxes : activeRoiClipBoxes(roiScopes)
+  const roiFaces = retainContextGeometry ? [] : analysisRoiFaces
+  const roiClipBoxes = detectionOnly ? detectionBoxes : activeRoiClipBoxes(
+    emissionOnly ? roiScopes.filter(scope => scope.emissionOnly) : roiScopes)
   const {
     auto_convergence: _autoConvergence,
     convergence_target_percent: _convergenceTarget,
@@ -1180,7 +1186,10 @@ export function buildRayTraceRequest({
       ]),
     ].sort((left, right) => left - right),
     ...(detectionOnly ? { analysis_roi: { detection_only: true, face_indices: [], clip_boxes: detectionBoxes } } : {}),
-    ...(analysisRoiFaces.length > 0 ? { analysis_roi: { face_indices: analysisRoiFaces, clip_boxes: roiClipBoxes } } : {}),
+    ...(!detectionOnly && (analysisRoiFaces.length > 0 || (emissionOnly && roiClipBoxes.length > 0)) ? {
+      analysis_roi: { ...(emissionOnly ? { emission_only: true } : {}),
+        face_indices: emissionOnly ? [] : analysisRoiFaces, clip_boxes: roiClipBoxes },
+    } : {}),
     ...(roiFaces.length > 0 ? { roi_faces: roiFaces } : {}),
     ...(roiFaces.length > 0 && roiClipBoxes.length > 0
       ? { roi_clip_boxes: roiClipBoxes }

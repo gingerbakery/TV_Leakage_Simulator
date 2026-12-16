@@ -162,6 +162,7 @@ export interface RoiScope {
   components: RoiComponentClip[]
   active: boolean
   clipBox?: RoiClipBox
+  emissionOnly?: boolean
   detectionOnly?: boolean
   observerView?: { horizontalDeg: number; verticalDeg: number; direction: [number, number, number] }
   point?: Vector3Value
@@ -173,6 +174,7 @@ export interface RoiScopeInput {
   view: RoiView
   components: RoiComponentClip[]
   clipBox?: RoiClipBox
+  emissionOnly?: boolean
   detectionOnly?: boolean
   observerView?: { horizontalDeg: number; verticalDeg: number; direction: [number, number, number] }
   point?: Vector3Value
@@ -2295,6 +2297,7 @@ export function createWorkspaceStore(): WorkspaceStoreApi {
                 components,
                 active: true,
                 clipBox,
+                emissionOnly: scope.emissionOnly,
                 detectionOnly: scope.detectionOnly,
                 observerView: scope.observerView ? structuredClone(scope.observerView) : undefined,
                 point: scope.point

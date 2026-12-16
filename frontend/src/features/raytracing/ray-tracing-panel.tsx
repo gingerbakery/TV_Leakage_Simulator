@@ -1117,7 +1117,7 @@ function ReceiverCenterCoordinates({ center, rotation }: { center: Vec3; rotatio
 
   return <div className="min-w-0 space-y-0.5 text-xs">
     <div className="flex flex-wrap items-center gap-1">
-      <span>{rotation ? '일반 Receiver 배치' : '중심 X/Y/Z (mm)'}</span>
+      <span>수광면 중심 · CAD X/Y/Z (mm)</span>
       <HelpTooltip label="Receiver 중심 좌표 도움말">도면 원점 (0, 0, 0) 기준의 실제 수광면 중심입니다. 거리와 오프셋이 반영됩니다. {rotation ? 'Tilt XYZ는 일반 Receiver에 입력하는 절대 회전각이며 좌우·상하 시야각과 표기 방식이 다릅니다. Normal Flip은 별도 설정입니다.' : 'X, Y, Z는 소수 첫째 자리까지 복사합니다.'}</HelpTooltip>
       <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5" onClick={() => void copy()}>{rotation ? '좌표·각도 복사' : '좌표 복사'}</Button>
       {copyFeedback?.value === value ? <span role="status">{copyFeedback.message}</span> : null}
@@ -1624,7 +1624,8 @@ function ReceiverDialog({
           <div className="grid grid-cols-2 gap-2">{([['horizontal_deg','좌우 시야각 (°)',-90,90],['vertical_deg','상하 시야각 (°)',-90,90],['range_deg','주변 범위 (±°)',0,10],['step_deg','각도 간격 (°)',.1,90]] as const).map(([key,label,min,max]) => <NumberField key={key} label={label} ariaLabel={`Receiver ${label}`} value={viewAngles[key]} min={min} max={max} decimals={1} step={.1} onChange={(value) => setViewAngles({ ...viewAngles, [key]: Math.max(min,Math.min(max,value)) })} />)}</div>
           <div className="flex items-center justify-between gap-1"><span className="flex items-center gap-1 text-xs">{anglePlan.count}개 각도<HelpTooltip label="Receiver 시야각 범위 도움말">Preview와 같은 평행 관찰 방향 규칙입니다. 후면 −Z에서 좌우 +는 +X, 상하 +는 +Y입니다. 범위는 두 축에 각각 적용하고 중심·끝점을 포함합니다. 각도마다 Receiver 한 개로 독립 실행하므로 총 계산량도 각도 수만큼 증가합니다. Preview 검사 수준·해상도·셀 반복은 정밀해석 조건에 적용되지 않습니다.</HelpTooltip></span><Button size="sm" variant="outline" onClick={() => { const preview = leakPreviewStore.getState(); setViewAngles({ axis: preview.directions[0] ?? 'neg_z', horizontal_deg: preview.observer.horizontal_deg, vertical_deg: preview.observer.vertical_deg, range_deg: preview.observer.range_deg, step_deg: preview.observer.step_deg }) }}>Preview 각도 가져오기</Button></div>
           {anglePlan.error ? <div role="alert" className="text-xs text-destructive">{anglePlan.error}</div> : null}
-          {distanceReference === 'leak_point' ? <div className="flex items-center gap-1 text-xs">Leak Point (mm) · {center.map(value => value.toFixed(1)).join(' / ')}<HelpTooltip label="Receiver Leak Point 원점 도움말">저장된 검출점의 X/Y/Z 좌표이며 Point 거리의 0mm입니다. 기준점은 유지하고 거리로 Receiver를 이동합니다.</HelpTooltip></div> : <VectorFields label="관찰 기준점 (mm)" help="Receiver 중심을 투영할 모델 좌표입니다. 기본값은 변환된 전체 모델 중심입니다. 수광면은 이 지점에서 관찰 방향으로 투영해 CAD 경계 밖에 배치합니다." labels={['X','Y','Z']} ariaLabels={['Receiver target X','Receiver target Y','Receiver target Z']} value={center} decimals={1} onChange={setCenter} />}
+          {previewReceiver && viewRotation ? <ReceiverCenterCoordinates center={previewReceiver.center} rotation={viewRotation} /> : null}
+          {distanceReference === 'leak_point' ? <div className="flex items-center gap-1 text-xs">검출점 · CAD X/Y/Z (mm) · {center.map(value => value.toFixed(1)).join(' / ')}<HelpTooltip label="Receiver 검출점 좌표 도움말">저장된 검출점의 도면 원점 기준 좌표입니다. 검출점부터 수광면까지의 배치 거리는 관찰 방향을 따라 측정합니다.</HelpTooltip></div> : <VectorFields label="관찰 기준점 · CAD X/Y/Z (mm)" help="Receiver 중심을 투영할 도면 원점 기준 좌표입니다. 기본값은 변환된 전체 모델 중심입니다. 수광면은 이 지점에서 관찰 방향으로 투영해 CAD 경계 밖에 배치합니다." labels={['X','Y','Z']} ariaLabels={['Receiver target X','Receiver target Y','Receiver target Z']} value={center} decimals={1} onChange={setCenter} />}
           {initialReceiver?.reference_mode === 'leak_preview_candidate' ? <label className={fieldLabelClassName}><span className="flex items-center gap-1">거리 기준<HelpTooltip label="Receiver 거리 기준 도움말">Leak Point는 저장된 검출점을 0mm로 삼고 검출 방향으로 이동합니다. 세트 외부는 전체 CAD 경계 바깥의 여유 거리입니다. 기존 Receiver는 저장된 기준을 유지합니다. Leak Point는 내부 반사면일 수 있어 가까운 Receiver가 실제 외부 유출 광량을 뜻하지 않을 수 있습니다.</HelpTooltip></span><select aria-label="Receiver 거리 기준" className={inputClassName} value={distanceReference} onChange={event => {
             const reference = event.currentTarget.value as 'set_bounds' | 'leak_point'
             setDistanceReference(reference)
@@ -1634,9 +1635,8 @@ function ReceiverDialog({
               setPositionOffset([0,0,0])
             } else setViewDistance(value => Math.max(.001, value))
           }}><option value="set_bounds">세트 외부</option><option value="leak_point" disabled={!initialReceiver.observer_reference_path?.length}>Leak Point</option></select></label> : null}
-          <NumberField label={distanceReference === 'leak_point' ? 'Point 거리 (mm)' : '외부 여유 (mm)'} ariaLabel={distanceReference === 'leak_point' ? 'Receiver Leak Point 거리' : 'Receiver 시야각 외부 여유'} description={distanceReference === 'leak_point' ? '0mm는 저장된 Leak Point입니다. 양수는 검출 시야각 방향으로 이동합니다. 시야각·크기는 유지하며 0mm에서는 검출면과 겹쳐 Ray가 집계되지 않을 수 있습니다.' : '관찰 방향의 전체 CAD 경계에서 수광면까지의 거리입니다. 시야각을 바꿔도 모델 밖에 배치합니다.'} value={viewDistance} min={distanceReference === 'leak_point' ? 0 : .001} decimals={1} step={.1} onChange={setViewDistance} />
+          <NumberField label={distanceReference === 'leak_point' ? '검출점 기준 이동 (mm)' : 'CAD 경계 이격 (mm)'} ariaLabel={distanceReference === 'leak_point' ? 'Receiver Leak Point 거리' : 'Receiver 시야각 외부 여유'} description={distanceReference === 'leak_point' ? '검출점에서 관찰 방향으로 이동하는 거리입니다. 0 mm에서는 검출면과 겹쳐 Ray가 집계되지 않을 수 있습니다.' : '관찰 방향의 전체 CAD 경계에서 수광면까지의 거리입니다. 시야각을 바꿔도 모델 밖에 배치합니다.'} value={viewDistance} min={distanceReference === 'leak_point' ? 0 : .001} decimals={1} step={.1} onChange={setViewDistance} />
           {distanceReference === 'leak_point' && viewDistance === 0 ? <div role="status" className="text-xs text-amber-700">0 mm · 검출면과 겹침</div> : null}
-          {previewReceiver && viewRotation ? <ReceiverCenterCoordinates center={previewReceiver.center} rotation={viewRotation} /> : null}
           {pointReceiverInsideSetBounds ? <div role="status" className="flex items-center gap-1 text-xs text-amber-700">전체 CAD 경계 안 · 외부 유출 여부 확인<HelpTooltip label="Receiver 외부 배치 확인 도움말">선택 관찰 방향의 전체 CAD 경계 상자보다 안쪽입니다. 실제 기구 내부라는 확정은 아니지만 Receiver가 빛이 외부로 나오기 전에 광선을 받을 수 있습니다. 검출점이 내부 반사면이면 실제 틈 바깥까지 거리를 늘려 확인하세요.</HelpTooltip></div> : null}
         </div> : (
           <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">
@@ -3250,10 +3250,21 @@ export function RayTracingPanel({
           Rays {enabledEmitterRayCount.toLocaleString()} · ROI{' '}
           {roiScopes.filter((scope) => scope.active).length} scope
         </p>
+        {latestResult && roiScopes.some(scope => scope.active && scope.emissionOnly) &&
+          latestResult.receiver_grids.some(grid => {
+            const [columns, rows] = grid.resolution
+            return grid.flux_lumen.some((row, y) => row.some((flux, x) =>
+              flux > 0 && (x === 0 || x === columns - 1 || y === 0 || y === rows - 1)))
+          }) ? <div role="status" className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">Receiver 가장자리 검출
+            <HelpTooltip label="Receiver 가장자리 검출 도움말">가장자리 셀에 광량이 기록됐습니다. Heatmap에서 해당 변을 확인한 뒤 Receiver를 그 방향으로 확장하면 수광 범위를 다시 확인할 수 있습니다.</HelpTooltip>
+          </div> : null}
         {latestResult && roiScopes.some((scope) => scope.active) &&
           (latestResult.metrics._roi_scope_summary as { contract?: string } | undefined)?.contract !== 'roi_source_detection_v1'
           ? <div role="alert" className="text-xs text-amber-700 dark:text-amber-400">ROI 발광·검출 제한 미확인 · 서버 업데이트 후 다시 실행하세요.</div> : null}
-        {roiScopes.some((scope) => scope.active) && (roiScopes.some((scope) => scope.active && scope.observerView) || enabledViewReceivers.length > 0) ? <div className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">시야각 ROI · 외부 형상 유지
+        {roiScopes.some(scope => scope.active && scope.emissionOnly) ? <div className="flex items-center gap-1 text-xs">Preview ROI · 발광면 절단
+          <HelpTooltip label="Preview ROI 발광면 절단 도움말">해석 시 발광면을 ROI로 자릅니다. 총광속 모드는 남은 면적 비율을 적용하고 휘도·면적당 광속 모드는 입력값을 사용합니다. CAD 전체와 Receiver 수광면 전체를 사용합니다.</HelpTooltip>
+        </div> : null}
+        {roiScopes.some((scope) => scope.active) && !roiScopes.some(scope => scope.active && scope.emissionOnly) && (roiScopes.some((scope) => scope.active && scope.observerView) || enabledViewReceivers.length > 0) ? <div className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">시야각 ROI · 외부 형상 유지
           <HelpTooltip label="시야각 ROI 형상 유지 도움말">발광면은 ROI 안으로 자르고 Receiver는 ROI 투영 범위에서만 집계합니다. 관찰 경로에 필요한 ROI 밖 차폐물과 반사면은 유지합니다. 이 ROI가 활성화된 경우 ROI 절단을 적용하지 않으므로 작은 ROI도 전체 CAD 준비 시간이 필요합니다. Receiver는 Preview와 같은 방향의 외부 관찰 평면에 놓이지만 유한 면적 입사 광량을 측정하므로 평행 관찰의 밝기와 동일한 값은 아닙니다.</HelpTooltip>
         </div> : null}
 

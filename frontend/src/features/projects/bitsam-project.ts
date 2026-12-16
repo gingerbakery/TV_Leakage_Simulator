@@ -319,6 +319,7 @@ function isRoiScope(value: unknown): value is RoiScope {
     isArrayOf(value.components, isRoiComponentClip) &&
     isBoolean(value.active) &&
     (value.clipBox === undefined || isRoiClipBox(value.clipBox)) &&
+    (value.emissionOnly === undefined || typeof value.emissionOnly === 'boolean') &&
     (value.detectionOnly === undefined || typeof value.detectionOnly === 'boolean') &&
     (value.observerView === undefined || (isRecord(value.observerView) &&
       isFiniteNumber(value.observerView.horizontalDeg) && isFiniteNumber(value.observerView.verticalDeg) && isVec3(value.observerView.direction))) &&

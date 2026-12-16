@@ -34,8 +34,8 @@ import { HelpTooltip } from '@/components/common/help-tooltip'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { NumberInput } from '@/components/ui/number-input'
-import { createFaceEmitter, nextSpecId, rayObjectDisplayName } from '@/features/raytracing'
-import { buildRayTraceRequest, createDatumReceiver, rotationFromPlaneAxes, LOCAL_FORWARD_EMITTER_ID, LOCAL_FORWARD_RECEIVER_ID } from '@/features/raytracing/ray-tracing-model'
+import { nextSpecId, rayObjectDisplayName } from '@/features/raytracing'
+import { buildRayTraceRequest, createDatumReceiver, distributeIntegerBudget, rotationFromPlaneAxes, LOCAL_FORWARD_EMITTER_ID, LOCAL_FORWARD_RECEIVER_ID } from '@/features/raytracing/ray-tracing-model'
 import { localForwardRoi } from './local-forward-emitter'
 import { buildPrecisionPreviewConstraints } from '@/features/raytracing/precision-preview-constraints'
 import {
@@ -51,10 +51,10 @@ import {
   escapeDirectionSummary,
   observerProbeSummary,
   observerNoDetectionMessage,
-  createLeakPreviewBodyEmitters,
+  createPreviewCadEmitters,
   createCandidateReceiver,
   getLeakPreviewBounds,
-  candidateRoiWithSources,
+  candidatePrecisionRoi,
   detectLeakPreviewCandidates,
   resolveLeakPreviewRoiFaces,
   type LeakPreviewCandidate,
@@ -173,7 +173,6 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
   const detectionMode = useLeakPreviewStore((state) => state.detectionMode)
   const observer = useLeakPreviewStore((state) => state.observer)
   const setObserver = useLeakPreviewStore((state) => state.setObserver)
-  const setDetectionMode = useLeakPreviewStore((state) => state.setDetectionMode)
   const previewResult = useLeakPreviewStore((state) => state.result)
   const resultRestored = useLeakPreviewStore((state) => state.resultRestored)
   const observerSummary = useMemo(() => previewResult ? observerProbeSummary(previewResult) : null, [previewResult])
@@ -321,7 +320,6 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
   const hasPreviewSource = sourceMode === 'emitters'
     ? selectedEmitters.length > 0 && selectedEmitters.length === sourceEmitterIds.length
     : sourceMode === 'body' ? sourceComponentIds.length > 0 : sourceFaceIds.length > 0
-  const hasBsdf = materialAssignments.some((assignment) => assignment.enabled && assignment.bsdfAssetId)
   const sourceCadFaceCount = useMemo(
     () => cadFaceCount(scene, sourceFaceIds),
     [scene, sourceFaceIds],
@@ -562,35 +560,25 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
   }
 
   const ensurePrecisionEmitters = () => {
-    if (!scene || sourceMode === 'emitters') return
-    if (!availableEmitters.length) {
-      if (sourceMode === 'body') {
-        const generated = createLeakPreviewBodyEmitters(
-          scene,
-          sourceComponentIds,
-          transformRules,
-          Math.max(100_000, rayTraceConfig.ray_count),
-          false,
-        )
-        const usedIds = emitters.map((emitter) => emitter.emitter_id)
-        for (const plane of generated) {
-          const emitterId = nextSpecId('emitter', usedIds)
-          usedIds.push(emitterId)
-          actions.upsertEmitter({
-            ...plane,
-            emitter_id: emitterId,
-            power_mode: 'set_luminance',
-            luminance_nit: 500,
-            power_lumen: 1,
-          })
-        }
-      } else {
-        const emitterId = nextSpecId('emitter', emitters.map((emitter) => emitter.emitter_id))
-        actions.upsertEmitter({
-          ...createFaceEmitter(emitterId, sourceFaceIds),
-          ray_count: Math.max(100_000, rayTraceConfig.ray_count),
-        })
-      }
+    if (!scene || !hasPreviewSource) return
+    const budget = Math.max(100_000, rayTraceConfig.ray_count)
+    const sources = sourceMode === 'emitters' ? selectedEmitters : createPreviewCadEmitters(
+      scene, sourceFaceIds, sourceMode === 'body' ? sourceComponentIds : [], budget)
+    const rays = distributeIntegerBudget(budget, sources.map(source => source.ray_count))
+    const activeIds = new Set<string>()
+    for (const [index, source] of sources.entries()) {
+      const id = sourceMode === 'emitters' ? source.emitter_id : `preview_emitter_${String(index + 1).padStart(3, '0')}`
+      activeIds.add(id)
+      const existing = emitters.find(emitter => emitter.emitter_id === id)
+      const sameSurface = existing &&
+        JSON.stringify(existing.face_indices) === JSON.stringify(source.face_indices) &&
+        JSON.stringify(existing.source_component_ids) === JSON.stringify(source.source_component_ids)
+      if (sourceMode === 'emitters') continue
+      actions.upsertEmitter({ ...(sameSurface ? existing : source),
+        emitter_id: id, ray_count: rays[index], enabled: true })
+    }
+    for (const item of emitters) {
+      if (item.enabled && !activeIds.has(item.emitter_id)) actions.setEmitterEnabled(item.emitter_id, false)
     }
   }
 
@@ -703,7 +691,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
     const path = candidate.representativePath
     setMessage('ROI 후보에 포함되는 CAD Face를 찾고 있습니다.')
     const localPoint = selectedObservation?.position ?? path?.at(-2) ?? candidate.center
-    const clipBox = candidateRoiWithSources(scene, candidate, [...(previewResult?.emitters ?? []), ...availableEmitters], transformRules)
+    const clipBox = candidatePrecisionRoi(scene, candidate, transformRules)
     const faceIds = resolveLeakPreviewRoiFaces(
       scene,
       clipBox,
@@ -718,7 +706,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
     }
     const roiLabel = 'Preview ROI'
     const existingRoi = workspaceStore.getState().roiScopes.find(scope =>
-      scope.source === 'box' && scope.scopeId.startsWith(roiLabel + ' ') &&
+      scope.source === 'box' && scope.emissionOnly && scope.scopeId.startsWith(roiLabel + ' ') &&
       scope.clipBox && scope.clipBox.plane === clipBox.plane &&
       scope.clipBox.xMin === clipBox.xMin && scope.clipBox.xMax === clipBox.xMax &&
       scope.clipBox.yMin === clipBox.yMin && scope.clipBox.yMax === clipBox.yMax &&
@@ -727,6 +715,9 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
       scope.observerView?.verticalDeg === view?.verticalDeg &&
       scope.observerView?.direction.every((value, axis) => value === view?.direction[axis]) !== false &&
       JSON.stringify(scope.components) === JSON.stringify(components))
+    for (const scope of workspaceStore.getState().roiScopes) {
+      if (scope.active && scope.id !== existingRoi?.id) actions.setRoiScopeActive(scope.id, false)
+    }
     if (existingRoi && !existingRoi.active) actions.setRoiScopeActive(existingRoi.id, true)
     if (!existingRoi) actions.addRoiScope({
       label: `${roiLabel} ${String(candidateIndex).padStart(2, '0')}`,
@@ -734,6 +725,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
       view: 'coordinate',
       components,
       clipBox,
+      emissionOnly: true,
       observerView: candidate.observerEvidence ? {
         horizontalDeg: candidate.observerEvidence.horizontalDeg, verticalDeg: candidate.observerEvidence.verticalDeg,
         direction: candidate.observerEvidence.direction,
@@ -741,17 +733,15 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
       point: { x: localPoint[0], y: localPoint[1], z: localPoint[2] },
     })
     const receiver = ensureCandidateReceiver(candidate, candidateIndex)
-    if (candidate.observerEvidence || receiver.path_guidance_percent != null) {
-      for (const other of receivers) {
-        if (other.receiver_id !== receiver.receiver_id && other.enabled) actions.setReceiverEnabled(other.receiver_id, false)
-      }
-      actions.setReceiverEnabled(receiver.receiver_id, true)
+    for (const other of receivers) {
+      if (other.receiver_id !== receiver.receiver_id && other.enabled) actions.setReceiverEnabled(other.receiver_id, false)
     }
+    actions.setReceiverEnabled(receiver.receiver_id, true)
     if (emitters.some(emitter => emitter.emitter_id === LOCAL_FORWARD_EMITTER_ID && emitter.enabled)) {
       actions.setEmitterEnabled(LOCAL_FORWARD_EMITTER_ID, false)
     }
     ensurePrecisionEmitters()
-    setMessage('ROI와 Receiver를 준비했습니다.')
+    setMessage('정밀해석 설정을 준비했습니다.')
     onOpenPrecision()
   }
 
@@ -884,7 +874,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
             <HelpTooltip label="영역 순방향 도움말">선택한 영역과 각도의 관찰 셀을 일반 Receiver로 덮습니다. 대표 Ray를 선택하면 해당 관찰 각도를 사용하며 같은 각도의 다른 경로도 함께 검증합니다. 기존 ROI와 Receiver는 해제하고 새 검출 ROI와 Receiver를 활성화합니다. 전체 CAD와 현재 활성 광원을 사용합니다.</HelpTooltip>
           </div> : null}
           <div className="grid grid-cols-2 gap-1.5">
-            <div className="flex items-center gap-1"><Button className="flex-1" size="sm" disabled={previewInputsChanged || !selectedCandidate || isRunning || validatingCandidateId !== null} onClick={() => { if (selectedCandidate) createRoi(selectedCandidate) }}>정밀해석 준비</Button><HelpTooltip label="정밀해석 준비 도움말">ROI에는 기존 Preview 후보 범위와 발광 영역을 포함하며 Z축은 전체 모델 깊이를 사용합니다. 역추적 Receiver는 검출 각도를 적용하고 관찰 셀 가장자리에 1 mm 여유를 둡니다. Receiver는 해당 방향에서 CAD 바깥에 배치됩니다.</HelpTooltip></div>
+            <div className="flex items-center gap-1"><Button className="flex-1" size="sm" disabled={previewInputsChanged || !selectedCandidate || isRunning || validatingCandidateId !== null} onClick={() => { if (selectedCandidate) createRoi(selectedCandidate) }}>정밀해석 준비</Button><HelpTooltip label="정밀해석 준비 도움말">ROI는 검출 영역에 좌우·상하 30 mm 여유를 두고 저장된 경로를 포함합니다. CAD 전체를 추적하고 ROI로 발광면을 절단합니다. 총광속은 남은 발광면적에 비례해 해석 시 계산합니다. Receiver는 관찰 셀에 각 5 mm 여유를 두고 수광면 전체 범위의 CAD에서 1 mm 띄워 생성합니다. Emitter의 Target Aim과 Receiver 크기는 정밀해석에서 편집할 수 있습니다.</HelpTooltip></div>
             <Button size="sm" variant="outline" disabled={!selectedCandidate?.observerEvidence || comparisonCaseCount < 2 || isRunning || !samePreviewSignature(runSignature, previewInputSignature)} onClick={() => setCaseComparison(true)}>Case 비교</Button>
             {selectedCandidate?.observerEvidence && selectedCandidate.representativePath && <div className="col-span-2 flex items-center gap-2 text-xs">
               <label className="flex items-center gap-1"><input type="checkbox" checked={pathGuidance} disabled={previewInputsChanged || isRunning} onChange={event => setPathGuidance(event.currentTarget.checked)} />경로 유도</label>
@@ -994,22 +984,14 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
         </fieldset></CollapsibleSection> : null}
         {sourceMode === 'emitters' && sourceEmitterIds.length > selectedEmitters.length
           ? <div role="alert" className="text-xs text-amber-700 dark:text-amber-400">삭제·비활성화된 Emitter가 있습니다. 기존 Emitter 사용을 다시 눌러 선택하세요.</div> : null}
-        {hasBsdf && detectionMode !== 'escape_directions' ? <div className="flex items-center gap-1 text-xs font-medium">BSDF · CPU / Source sampling
-          <HelpTooltip label="Preview BSDF 계산 도움말">BSDF 재질을 유지하여 CPU와 Source sampling으로 계산합니다. Preview에만 적용되며 Ray Tracing 설정은 변경하지 않습니다. Receiver MIS보다 약한 빛샘 탐색에 더 많은 광선이 필요할 수 있습니다.</HelpTooltip>
-        </div> : null}
       </CollapsibleSection>
 
       <CollapsibleSection title="검출 방향">
         <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1 text-sm font-semibold">{detectionMode === 'escape_directions' && observer.enabled ? '관찰 기준 방향' : '검출 기준 방향'}
-            <HelpTooltip label="Preview 검출 방향 도움말">유출 방향: Ray Tracing에서 선택한 CPU 또는 GPU를 사용하며, GPU 선택 시 교차 판정은 CUDA BVH, 방향·광량 집계는 CPU에서 수행합니다. 모델 전체의 경계 상자를 최종적으로 벗어나는 광선을 선택 축 기준 0~90°로 집계합니다. 반구 반경이나 화면 카메라에 의존하지 않습니다. 검출 각도와 집계는 경계 상자 출구를 기준으로 하며, 점은 마지막 유출 구간의 실제 출발 위치에 표시합니다. 이전 결과에 출발 위치가 없으면 기존 경계 위치를 사용합니다. 평면: 기존 유한 사각 Receiver 방식입니다. 두 방식 모두 광선 수와 최대 반사 횟수에 따라 미약한 빛샘을 놓칠 수 있습니다.</HelpTooltip>
+            <HelpTooltip label="Preview 검출 방향 도움말">유출 방향: Ray Tracing에서 선택한 CPU 또는 GPU를 사용하며, GPU 선택 시 교차 판정은 CUDA BVH, 방향·광량 집계는 CPU에서 수행합니다. 모델 전체의 경계 상자를 최종적으로 벗어나는 광선을 선택 축 기준 0~90°로 집계합니다. 반구 반경이나 화면 카메라에 의존하지 않습니다. 검출 각도와 집계는 경계 상자 출구를 기준으로 하며, 점은 마지막 유출 구간의 실제 출발 위치에 표시합니다. 이전 결과에 출발 위치가 없으면 기존 경계 위치를 사용합니다. 광선 수와 최대 반사 횟수에 따라 미약한 빛샘을 놓칠 수 있습니다.</HelpTooltip>
           </span>
         </div>
-        <select aria-label="Preview 검출 방식" className="h-8 w-full rounded-md border border-border bg-background px-2 text-sm"
-          value={detectionMode} disabled={isRunning} onChange={(event) => { setDetectionMode(event.currentTarget.value === 'planar' ? 'planar' : 'escape_directions'); if (event.currentTarget.value === 'planar') setObserver({ search_mode: 'preview' }) }}>
-          <option value="escape_directions">방향별 검출</option>
-          <option value="planar">평면 Receiver</option>
-        </select>
         <div className="grid grid-cols-3 gap-1.5">
           {previewDirectionOptions.map((option) => {
             const selected = directions.includes(option.id)
@@ -1037,7 +1019,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
           <label className="flex items-center gap-1 text-xs"><input aria-label="시야각 역추적 사용" type="checkbox" checked={observer.enabled} disabled={isRunning} onChange={(event) => setObserver({ enabled: event.currentTarget.checked, ...(!event.currentTarget.checked ? { search_mode: 'preview' as const } : {}) })} />ON</label>
         </div>
         {observer.enabled ? <>
-          <label className="block space-y-1 text-xs"><span className="flex items-center gap-1">검출 기준<HelpTooltip label="관찰 휘도 도움말">관찰 휘도는 평행 관찰 영상의 셀 평균 추정값(nit)입니다. 광원 출력, 반사율, BSDF와 샘플 확률을 반영합니다. 기본 필터 0.01 nit는 탐색용 설정이며 육안 가시성 표준이 아닙니다. 실제 광원·재질 보정과 투과 모델은 별도 검증이 필요합니다. 경로 탐색은 기존 방향 조건 검사이며 밝기가 아닙니다. 미지원 Aim·배광은 오류로 알리며 다른 광원으로 대체하지 않습니다.</HelpTooltip></span><select aria-label="역추적 검출 기준" className="h-8 w-full rounded border border-border bg-background px-2" disabled={isRunning} value={observer.measurement ?? 'paths'} onChange={(event) => setObserver({ measurement: event.currentTarget.value as 'paths' | 'radiance' })}><option value="radiance">관찰 휘도 (nit)</option><option value="paths">경로 탐색 (검출 수)</option></select></label>
+          <label className="block space-y-1 text-xs"><span className="flex items-center gap-1">검출 기준<HelpTooltip label="관찰 휘도 도움말">관찰 휘도는 평행 관찰 영상의 셀 평균 추정값(nit)입니다. 광원 출력, 반사율, BSDF와 샘플 확률을 반영합니다. 기본 필터 0.01 nit는 탐색용 설정이며 육안 가시성 표준이 아닙니다. 실제 광원·재질 보정과 투과 모델은 별도 검증이 필요합니다. 경로 탐색은 기존 방향 조건 검사이며 밝기가 아닙니다. 미지원 Aim·배광은 오류로 알리며 다른 광원으로 대체하지 않습니다.</HelpTooltip></span><select aria-label="역추적 검출 기준" className="h-8 w-full rounded border border-border bg-background px-2" disabled={isRunning} value={observer.measurement ?? 'paths'} onChange={(event) => setObserver({ measurement: event.currentTarget.value as 'paths' | 'radiance' })}><option value="paths">경로 탐색 (검출 수)</option><option value="radiance">관찰 휘도 (nit)</option></select></label>
           {observer.measurement === 'radiance' ? <label className="block space-y-1 text-xs"><span>검출 최소 휘도 (nit)</span><NumberInput aria-label="최소 관찰 휘도 (nit)" className="h-8 w-full rounded border border-border bg-background px-2" value={observer.min_luminance_nit ?? .01} min={0} step={.01} disabled={isRunning} onValueChange={(value) => setObserver({ min_luminance_nit: Math.max(0, value) })} /></label> : null}
           <label className="flex items-center gap-1 text-xs"><input aria-label="각도 중간 탐색" type="checkbox" checked={observer.refine_angles ?? false} disabled={isRunning} onChange={(event) => setObserver({ refine_angles: event.currentTarget.checked })} />각도 중간 탐색<HelpTooltip label="각도 중간 탐색 도움말">검출이 0인 영역도 포함해 각도 간격을 절반으로 나눕니다. 방향 수와 계산량이 증가하며 더 좁은 각도의 미검출을 없애는 보장은 아닙니다.</HelpTooltip></label>
           <div className="block space-y-1 text-xs"><span className="flex items-center gap-1">각도 영역<HelpTooltip label="180도 전체 영역 도움말">선택한 도면 기준 방향을 중심으로 좌우 −90°~+90°, 상하 −90°~+90°의 반구를 검사합니다. 극점은 한 번만 검사합니다. 각도 간격 이하로 균등 분할하며 기본 간격은 15°입니다. 연속된 모든 각도를 검사하는 것은 아니므로 간격 사이의 좁은 빛샘은 놓칠 수 있습니다.</HelpTooltip></span><select aria-label="각도 영역" className="h-8 w-full rounded border border-border bg-background px-2" disabled={isRunning} value={observer.coverage ?? 'local'} onChange={(event) => setObserver({ coverage: event.currentTarget.value as 'local' | 'hemisphere', step_deg: event.currentTarget.value === 'hemisphere' ? 15 : 1 })}><option value="local">지정 각도 주변</option><option value="hemisphere">180° 전체 영역</option></select></div>
@@ -1078,7 +1060,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
             {observerPlan.fullDetail ? `${previewQualityLabel[quality].split(' · ')[0]} · ${rayTraceConfig.max_depth} Reflections` : previewQualityLabel[quality]}
           </span>
         </div>
-        <label className="block space-y-1 text-xs"><span className="flex items-center gap-1">검색 모드<HelpTooltip label="Preview 검색 모드 도움말">전체 정밀 검색은 ROI를 적용하지 않고 전체 정밀 CAD와 지정 재질·BSDF로 관찰 경로를 찾습니다. 미지정 면은 흡수체로 처리합니다. 지정 검사 간격을 유지하며 경로 탐색은 두 위치, 관찰 휘도는 선택한 8~64개의 계층화 위치를 사용합니다. 각도 수에 따라 검사 간격을 넓히지 않습니다. Preview Quality의 광원 추적 표본은 별도로 계산합니다. 긴 계산은 중단할 수 있고 완료된 부분 결과를 확인할 수 있습니다. 경로 검출 수는 lm·nit가 아니며 광량 정밀해석과 구분합니다.</HelpTooltip></span><select aria-label="Preview 검색 모드" className="h-8 w-full rounded border border-border bg-background px-2" value={observer.search_mode ?? 'preview'} disabled={isRunning} onChange={(event) => { const full = event.currentTarget.value === 'full_detail'; setObserver({ search_mode: full ? 'full_detail' : 'preview', ...(full ? { enabled: true } : {}) }); if (full) setDetectionMode('escape_directions') }}><option value="preview">Preview</option><option value="full_detail">전체 정밀 검색</option></select></label>
+        <label className="block space-y-1 text-xs"><span className="flex items-center gap-1">검색 모드<HelpTooltip label="Preview 검색 모드 도움말">전체 정밀 검색은 ROI를 적용하지 않고 전체 정밀 CAD와 지정 재질·BSDF로 관찰 경로를 찾습니다. 미지정 면은 흡수체로 처리합니다. 지정 검사 간격을 유지하며 경로 탐색은 두 위치, 관찰 휘도는 선택한 8~64개의 계층화 위치를 사용합니다. 각도 수에 따라 검사 간격을 넓히지 않습니다. Preview Quality의 광원 추적 표본은 별도로 계산합니다. 긴 계산은 중단할 수 있고 완료된 부분 결과를 확인할 수 있습니다. 경로 검출 수는 lm·nit가 아니며 광량 정밀해석과 구분합니다.</HelpTooltip></span><select aria-label="Preview 검색 모드" className="h-8 w-full rounded border border-border bg-background px-2" value={observer.search_mode ?? 'preview'} disabled={isRunning} onChange={(event) => { const full = event.currentTarget.value === 'full_detail'; setObserver({ search_mode: full ? 'full_detail' : 'preview', ...(full ? { enabled: true } : {}) }) }}><option value="preview">Preview</option><option value="full_detail">전체 정밀 검색</option></select></label>
         <div className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-muted/25 p-1">
           {(['fast', 'balanced', 'deep'] as LeakPreviewQuality[]).map((value) => (
             <button

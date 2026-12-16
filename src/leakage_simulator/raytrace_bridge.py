@@ -199,7 +199,8 @@ def build_prepared_trace_geometry(
     finally:
         if report_timing is not None:
             report_timing("bvh_prepare", time.perf_counter() - started)
-    return PreparedTraceGeometry(mesh, source_to_trace_face, roi_is_active, emission_scope, scope_boxes)
+    detection_boxes = [] if (analysis_roi or {}).get("emission_only") else scope_boxes
+    return PreparedTraceGeometry(mesh, source_to_trace_face, roi_is_active, emission_scope, detection_boxes)
 
 
 def validate_trace_request_before_geometry(request_payload: Dict[str, Any]) -> None:
@@ -289,7 +290,8 @@ def build_direct_trace_input(
         escape_collection=request_payload.get("escape_collection"),
         observer_probe=request_payload.get("observer_probe"),
         analysis_roi={"contract": "roi_source_detection_v1", "emission_scope": geometry.emission_scope,
-                      "detection_boxes": geometry.detection_boxes, "receiver_scope": "orthogonal_projection",
+                      "detection_boxes": geometry.detection_boxes,
+                      "receiver_scope": "orthogonal_projection" if geometry.detection_boxes else "full_receiver",
                       "context_geometry_retained": not geometry.roi_is_active} if geometry.emission_scope or geometry.detection_boxes else None,
     )
 

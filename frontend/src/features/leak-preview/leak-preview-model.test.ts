@@ -23,7 +23,7 @@ import {
   type ObserverProbeSummary,
   defaultObserverSettings,
   createCandidateReceiver,
-  candidateRoiWithSources,
+  candidatePrecisionRoi,
   createLeakPreviewBlockerFromFaces,
   createLeakPreviewReceivers,
   detectLeakPreviewCandidates,
@@ -44,13 +44,13 @@ it('sizes planar receivers from detected cells and clears transformed CAD withou
   const transforms = [{ ruleId:'moved', componentId:1, targetType:'component' as const, selectionMethod:'click' as const,
     faceIds:[], move:{x:100,y:0,z:0}, tilt:{x:0,y:0,z:30}, enabled:true }]
   const receiver = createCandidateReceiver(candidate,1,scene,transforms)
-  expect(receiver.width_mm).toBeCloseTo(3)
-  expect(receiver.height_mm).toBeCloseTo(4)
-  // The rotated surface in this footprint ends at X=130.
-  expect(receiver.center[0]).toBeCloseTo(133)
+  expect(receiver.width_mm).toBeCloseTo(11)
+  expect(receiver.height_mm).toBeCloseTo(12)
+  // The widened footprint includes a farther point on the rotated CAD face.
+  expect(receiver.center[0]).toBeCloseTo(153.3923)
   expect(receiver.center[0]).toBeLessThan(getLeakPreviewBounds(scene,transforms).maximum[0])
   const wider = createCandidateReceiver({ ...candidate, detectedFootprint:{ ...candidate.detectedFootprint!, widthMm:150 } },2,scene,transforms)
-  expect(wider.width_mm).toBeCloseTo(152)
+  expect(wider.width_mm).toBeCloseTo(160)
 })
 
 it('distinguishes threshold filtering, zero contribution and invalid path evidence', () => {
@@ -73,7 +73,7 @@ it('centres the generated Receiver on the observer footprint rather than the bri
       representative_path: [position, [position[0], 0, -100]] }
   })
   result.metrics._observer_probe_summary = { contract: 'observer_radiance_parallel_v1', measure: 'luminance_cd_m2',
-    execution_backend: 'cpu', calibration_state: 'uncalibrated', limitations: ['finite_sampling'], settings: { ...defaultObserverSettings, resolution: 8 },
+    execution_backend: 'cpu', calibration_state: 'uncalibrated', limitations: ['finite_sampling'], settings: { ...defaultObserverSettings, measurement: 'radiance', resolution: 8 },
     attempted_count: 10, planned_count: 10, direct_count: 10, reflected_count: 0, excluded_count: 0, depth_limited_count: 0,
     complete: true, stopped: false, runtime_sec: 0,
     views: [{ horizontal_deg: 0, vertical_deg: 0, direction: [0,0,-1], observer_center: [0,0,-100],
@@ -102,7 +102,7 @@ it('centres the generated Receiver on the observer footprint rather than the bri
 
 it('retains faint direct evidence in a bright reflected cluster and uses precision occlusion geometry', () => {
   const scene = createSceneFixture(), result = createRayTraceResultFixture()
-  const settings = { ...defaultObserverSettings, enabled: true, horizontal_deg: 0, vertical_deg: 0, range_deg: 0, refine_angles: false, resolution: 8 }
+  const settings = { ...defaultObserverSettings, measurement: 'radiance' as const, enabled: true, horizontal_deg: 0, vertical_deg: 0, range_deg: 0, refine_angles: false, resolution: 8 }
   const request = buildLeakPreviewRequest({ scene, sourceFaceIds: [0], quality: 'fast', computeBackend: 'cpu',
     materialAssignments: [], transformRules: [], excludedComponentIds: [], deletedComponentIds: [], detectionMode: 'escape_directions', observer: settings })
   expect(request.geometry_mode).toBe('precision')
@@ -139,7 +139,7 @@ describe('whole-set leak preview', () => {
   it('uses radiance for strength and centroid and never restores filtered forward escapes', () => {
     const result = createRayTraceResultFixture(), scene = createSceneFixture()
     const probe = { contract: 'observer_radiance_parallel_v1', execution_backend: 'cpu', measure: 'luminance_cd_m2',
-      calibration_state: 'uncalibrated', limitations: ['finite_sampling'], settings: { ...defaultObserverSettings, resolution: 8 },
+      calibration_state: 'uncalibrated', limitations: ['finite_sampling'], settings: { ...defaultObserverSettings, measurement: 'radiance' as const, resolution: 8 },
       attempted_count: 128, planned_count: 128, direct_count: 2, reflected_count: 0, excluded_count: 0,
       depth_limited_count: 0, complete: true, stopped: false, runtime_sec: .1,
       views: [{ horizontal_deg: 0, vertical_deg: 0, direction: [0,0,-1], observer_center: [0,0,-10],
@@ -235,12 +235,12 @@ describe('whole-set leak preview', () => {
     expect(receiver.view_angles).toEqual(view)
     expect(receiver.base_center).toEqual(target)
     const dot = (a: Vec3, b: Vec3) => a.reduce((sum, value, axis) => sum + value*b[axis], 0)
-    expect(receiver.view_distance_mm).toBeGreaterThanOrEqual(3)
+    expect(receiver.view_distance_mm).toBeGreaterThanOrEqual(1)
     expect(receiver.view_distance_mm).toBeLessThan(canonical.center.reduce((sum, value, axis) => sum + (value-target[axis])*direction[axis], 0))
     expect(receiver.view_distance_reference).toBe('leak_point')
     expect(receiver.normal).toEqual(direction.map((value) => -value))
-    expect(receiver.width_mm).toBeCloseTo(3)
-    expect(receiver.height_mm).toBeCloseTo(3)
+    expect(receiver.width_mm).toBeCloseTo(11)
+    expect(receiver.height_mm).toBeCloseTo(11)
     const evidence = candidate.observerEvidence!
     for (const u of [-.5,.5]) for (const v of [-.5,.5]) {
       const corner = evidence.footprintCenter!.map((value, axis) => value + candidate.uAxis[axis]*u + candidate.vAxis[axis]*v - receiver.center[axis]) as Vec3
@@ -248,8 +248,8 @@ describe('whole-set leak preview', () => {
       expect(Math.abs(dot(corner, receiver.v_axis!))).toBeLessThanOrEqual(receiver.height_mm/2)
     }
     const wide = createCandidateReceiver({ ...candidate, observerEvidence: { ...evidence, footprintWidthMm: 80, footprintHeightMm: 30 } }, 2, scene)
-    expect(wide.width_mm).toBeCloseTo(32)
-    expect(wide.height_mm).toBeCloseTo(82)
+    expect(wide.width_mm).toBeCloseTo(40)
+    expect(wide.height_mm).toBeCloseTo(90)
     expect(receiver.acceptance_angle_deg).toBe(90)
     const [resolved] = expandReceiverView(receiver, scene)
     expect(resolved.center).toEqual(receiver.center)
@@ -897,7 +897,7 @@ describe('whole-set leak preview', () => {
     expect(faceIds).toEqual(expect.arrayContaining([3, 4]))
   })
 
-  it('places every generated Receiver 3 mm outside its selected enclosure side', () => {
+  it('places every generated Receiver 1 mm outside its selected enclosure side', () => {
     const receivers = createLeakPreviewReceivers(createSceneFixture())
     for (const [index, receiver] of receivers.entries()) {
       const candidate = {
@@ -928,7 +928,7 @@ describe('whole-set leak preview', () => {
       const outward = receiver.normal.map((value) => -value)
       const outwardDistance = displacement.reduce((sum, value, axis) =>
         sum + value * outward[axis], 0)
-      expect(outwardDistance).toBeCloseTo(3)
+      expect(outwardDistance).toBeCloseTo(1)
       expect(generated.normal.reduce((sum, value, axis) =>
         sum + value * outward[axis], 0)).toBeCloseTo(-1)
     }
@@ -953,39 +953,23 @@ describe('whole-set leak preview', () => {
   })
 })
 
-it('extends a detector ROI to contain face, body and distant virtual emission surfaces', () => {
+it('adds 30 mm to the detected footprint and expands only toward the known optical path', () => {
   const scene = createSceneFixture()
   const result = createRayTraceResultFixture()
-  result.receivers = [createEscapeEnclosureReceivers(scene)[0]]
-  result.receiver_grids = [{ receiver_id: result.receivers[0].receiver_id, resolution: [1, 1], bin_area_mm2: 1, flux_lumen: [[1]], hit_count: 1 }]
   const candidate = detectLeakPreviewCandidates(scene, result).candidates[0]
-  const original = structuredClone(candidate.clipBox)
-  const face = createFaceEmitter('face', [0])
-  const body = { ...createFaceEmitter('body', []), source_component_ids: [2] }
-  const plane = { ...createDatumEmitter('plane', [-100, -100, -100], [0, 0, 0]), width_mm: 20, height_mm: 10 }
-  const clip = candidateRoiWithSources(scene, candidate, [face, body, plane])
-  expect(clip.xMin).toBeLessThanOrEqual(-110)
-  expect(clip.yMin).toBeLessThanOrEqual(-105)
-  expect(clip.zMin).toBeLessThan(-100)
+  const footprint = {
+    ...candidate, uAxis: [1, 0, 0] as Vec3, vAxis: [0, 1, 0] as Vec3,
+    detectedFootprint: { center: [30, 30, 0] as Vec3, widthMm: 10, heightMm: 20 },
+  }
+  expect(candidatePrecisionRoi(scene, footprint)).toMatchObject({
+    plane: 'xy', zUnbounded: true, xMin: -5, xMax: 65, yMin: -10, yMax: 70,
+  })
+  const clip = candidatePrecisionRoi(scene, { ...footprint, representativePath: [
+    [-50, 30, -200], [10, 80, 5], [30, 30, 0], [30, -100, -20],
+  ] })
+  expect(clip).toMatchObject({ xMin: -50.01, xMax: 65, yMin: -10, yMax: 80.01 })
   expect(clip.zMax).toBeGreaterThan(20)
-  expect(clip.xMax).toBeGreaterThan(60)
-  expect(candidate.clipBox).toEqual(original)
 })
-
-it('creates Preview ROI with unlimited Z even without result emitter metadata', () => {
-  const scene = createSceneFixture()
-  const result = createRayTraceResultFixture()
-  result.receivers = [createEscapeEnclosureReceivers(scene)[0]]
-  result.receiver_grids = [{ receiver_id: result.receivers[0].receiver_id, resolution: [1, 1], bin_area_mm2: 1, flux_lumen: [[1]], hit_count: 1 }]
-  const candidate = detectLeakPreviewCandidates(scene, result).candidates[0]
-  candidate.clipBox = { plane: 'xyz', xMin: 0, xMax: 60, yMin: 0, yMax: 60, zMin: 0, zMax: 1 }
-  const clip = candidateRoiWithSources(scene, candidate, [])
-  expect(clip).toMatchObject({ plane: 'xy', zUnbounded: true, xMin: 0, xMax: 60, yMin: 0, yMax: 60 })
-  expect(clip.zMax).toBeGreaterThan(20)
-  // Even stale display depths must not exclude deep CAD faces.
-  expect(resolveLeakPreviewRoiFaces(scene, { ...clip, zMin: 0, zMax: 1 }, [], [])).toEqual([0, 1, 2, 3, 4])
-})
-
 
 it('shows audited visible endpoints and migrates opening markers without adding intermediate bounces', () => {
   const endpoint: Vec3 = [2, 0, 0]
@@ -1059,7 +1043,7 @@ it('accepts automatic exit estimates with measured variation but never shell cer
   const result = createRayTraceResultFixture()
   result.metrics._observer_probe_summary = {
     contract:'observer_path_support_v1', execution_backend:'cpu', measure:'path_support_counts',
-    settings:{...defaultObserverSettings,resolution:8}, attempted_count:1,planned_count:1,
+    settings:{...defaultObserverSettings,measurement:'radiance',resolution:8}, attempted_count:1,planned_count:1,
     direct_count:1,reflected_count:0,excluded_count:0,depth_limited_count:0,complete:true,stopped:false,runtime_sec:0,
     views:[{horizontal_deg:0,vertical_deg:0,direction:[0,0,1],observer_center:[0,0,5],u_axis:[1,0,0],v_axis:[0,1,0],spacing_mm:[1,1],direct_count:1,reflected_count:0}],
     cells:[{view_index:0,row:0,column:0,position:[0,0,-5],direct_count:1,reflected_count:0,min_depth:0,max_depth:0,

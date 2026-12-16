@@ -225,7 +225,7 @@ export interface RayTraceRequest {
   project_name: string
   /** Preview runs may use the already-loaded display tessellation. */
   geometry_mode?: 'precision' | 'preview'
-  analysis_roi?: { detection_only?: boolean; face_indices: number[]; clip_boxes: NonNullable<RayTraceRequest['roi_clip_boxes']> }
+  analysis_roi?: { detection_only?: boolean; emission_only?: boolean; face_indices: number[]; clip_boxes: NonNullable<RayTraceRequest['roi_clip_boxes']> }
   observer_probe?: Omit<import('@/features/leak-preview/leak-preview-model').LeakPreviewObserverSettings, 'enabled' | 'sampling'>
   escape_collection?: {
     direction: 'pos_x' | 'neg_x' | 'pos_y' | 'neg_y' | 'pos_z' | 'neg_z'
