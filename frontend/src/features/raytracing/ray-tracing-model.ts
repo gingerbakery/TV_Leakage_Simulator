@@ -508,12 +508,17 @@ export function mergeConvergenceRayTraceResults(
     }
   }
   for (const grid of receiverGrids) {
+    const previousMetric = previous.metrics[grid.receiver_id]
     const currentMetric = metrics[grid.receiver_id]
+    const previousSamples = isRecord(previousMetric) && typeof previousMetric.error_estimate_sample_count === 'number'
+      ? previousMetric.error_estimate_sample_count : previousRays
+    const currentSamples = isRecord(currentMetric) && typeof currentMetric.error_estimate_sample_count === 'number'
+      ? currentMetric.error_estimate_sample_count : currentRays
     const updatedMetric = {
       ...(isRecord(currentMetric) ? currentMetric : {}),
       ...receiverMetrics(
         grid,
-        totalRays,
+        previousSamples + currentSamples,
         current.config.k_abs,
         current.config.k_brdf,
         current.receivers.find(
@@ -521,7 +526,6 @@ export function mergeConvergenceRayTraceResults(
         )?.acceptance_angle_deg ?? 90,
       ),
     }
-    const previousMetric = previous.metrics[grid.receiver_id]
     const previousPeak = isRecord(previousMetric) ? finiteNumber(previousMetric.peak_nit_est) : 0
     const currentPeak = finiteNumber(updatedMetric.peak_nit_est)
     const previousChanges = isRecord(previousMetric) && Array.isArray(previousMetric.peak_recent_change_percent)
@@ -602,7 +606,7 @@ export function mergeConvergenceRayTraceResults(
     ...structuredClone(current),
     config: {
       ...structuredClone(current.config),
-      ray_count: totalRays,
+      ray_count: previous.config.ray_count + current.config.ray_count,
       seed: previous.config.seed,
     },
     emitters,

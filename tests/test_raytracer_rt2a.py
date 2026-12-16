@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import os
 import sys
 import unittest
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from leakage_simulator.geometry import TriangleMesh
+from leakage_simulator.api.receiver_passes import requested_receiver_pass_count, trace_receiver_passes
 from leakage_simulator.raytracer import DirectRayTraceInput, run_direct_ray_trace
-from leakage_simulator.types import EmitterSpec, RayTraceConfig, ReceiverSpec
+from leakage_simulator.types import EmitterSpec, OpticalAssignment, OpticalProfile, RayTraceConfig, ReceiverSpec
 
 
 def add_xy_rectangle(
@@ -87,6 +92,80 @@ def build_input(
 
 
 class RayTracerRT2AOcclusionTests(unittest.TestCase):
+    def test_virtual_receivers_measure_independently_with_acceptance_and_occlusion(self):
+        mesh = TriangleMesh()
+        add_xy_rectangle(mesh, -20, -20, 20, 20, 25)
+        trace = build_input(mesh, ray_count=200, gaussian_sigma_deg=12.0)
+        wide = replace(trace.receivers[0], receiver_id="wide", acceptance_angle_deg=30)
+        narrow = replace(wide, receiver_id="narrow", acceptance_angle_deg=10)
+        blocked = replace(wide, receiver_id="blocked", center=(0, 0, 30))
+        disabled = replace(wide, receiver_id="disabled", enabled=False)
+        trace.receivers = [wide, narrow, blocked, disabled]
+        progress = []
+
+        result = trace_receiver_passes(
+            run_direct_ray_trace, trace, progress_callback=lambda done, total: progress.append((done, total)),
+        )
+        self.assertEqual(result.total_rays, 400)
+        self.assertEqual(progress[-1], (400, 400))
+        self.assertEqual(result.metrics["_performance_summary"]["receiver_pass_count"], 2)
+        self.assertEqual(result.receiver_hit_count + result.terminated_ray_count, result.total_rays)
+        self.assertEqual([grid.receiver_id for grid in result.receiver_grids], ["wide", "narrow", "blocked"])
+        for receiver, grid in zip(trace.receivers, result.receiver_grids):
+            standalone = run_direct_ray_trace(replace(trace, receivers=[receiver]))
+            reference_grid = standalone.receiver_grids[0]
+            self.assertEqual(grid.hit_count, reference_grid.hit_count)
+            self.assertEqual(grid.flux_lumen, reference_grid.flux_lumen)
+            self.assertAlmostEqual(grid.flux_squared_lumen2, reference_grid.flux_squared_lumen2, places=14)
+            self.assertEqual(result.metrics[receiver.receiver_id]["error_estimate_sample_count"], 200)
+        self.assertGreater(result.receiver_grids[0].hit_count, result.receiver_grids[1].hit_count)
+        self.assertGreater(result.receiver_grids[1].hit_count, 0)
+        self.assertEqual(result.receiver_grids[2].hit_count, 0)
+
+    def test_coincident_acceptance_angles_trace_one_primary_batch(self):
+        mesh = TriangleMesh()
+        add_xy_rectangle(mesh, -20, -20, 20, 20, 25)
+        trace = build_input(mesh, ray_count=100, gaussian_sigma_deg=12.0)
+        wide = replace(trace.receivers[0], receiver_id="wide", acceptance_angle_deg=30)
+        narrow = replace(wide, receiver_id="narrow", acceptance_angle_deg=10)
+        trace.receivers = [narrow, wide]
+        trace.config.store_ray_paths = False
+        self.assertEqual(requested_receiver_pass_count({
+            "receivers": [narrow.to_dict(), wide.to_dict()],
+        }), 1)
+        with patch.dict(os.environ, {"LEAKAGE_CPU_TRANSPORT": "fused"}):
+            result = trace_receiver_passes(run_direct_ray_trace, trace)
+        self.assertEqual(result.total_rays, 100)
+        self.assertEqual(result.metrics["_performance_summary"]["receiver_pass_count"], 1)
+        self.assertEqual(result.receiver_hit_count, result.receiver_grids[1].hit_count)
+        self.assertEqual(
+            result.contribution_summary.receivers["narrow"]["direct"]["hit_count"],
+            result.receiver_grids[0].hit_count,
+        )
+        self.assertGreater(result.receiver_grids[1].hit_count, result.receiver_grids[0].hit_count)
+        self.assertGreater(result.receiver_grids[0].hit_count, 0)
+
+    def test_reflected_arrivals_are_filtered_by_each_angle(self):
+        mesh = TriangleMesh()
+        add_xy_rectangle(mesh, -20, -20, 20, 20, 10)
+        trace = build_input(mesh, receiver_z=-5, ray_count=200, gaussian_sigma_deg=12)
+        trace.config.max_depth = 1
+        trace.optical_profiles = [OpticalProfile(profile_id="mirror", reflectance=1, scatter_model="specular")]
+        trace.optical_assignments = [OpticalAssignment("mirror", "part", 10, "mirror")]
+        wide = replace(trace.receivers[0], receiver_id="wide", normal=(0, 0, 1), acceptance_angle_deg=30)
+        trace.receivers = [wide, replace(wide, receiver_id="narrow", acceptance_angle_deg=10)]
+
+        result = trace_receiver_passes(partial(run_direct_ray_trace, intersection_dispatch="scalar"), trace)
+
+        self.assertEqual(result.total_rays, 200)
+        self.assertGreater(result.receiver_grids[0].hit_count, result.receiver_grids[1].hit_count)
+        self.assertGreater(result.receiver_grids[1].hit_count, 0)
+        for grid in result.receiver_grids:
+            self.assertEqual(
+                result.contribution_summary.receivers[grid.receiver_id]["reflected"]["hit_count"],
+                grid.hit_count,
+            )
+
     def test_opaque_plate_blocks_receiver(self) -> None:
         mesh = TriangleMesh()
         add_xy_rectangle(mesh, -10.0, -10.0, 10.0, 10.0, 10.0, component_id=42)

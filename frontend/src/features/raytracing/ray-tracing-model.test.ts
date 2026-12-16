@@ -86,6 +86,20 @@ describe('ray tracing model', () => {
     expect(receiverMeetsStatisticalTarget(metric, 100)).toBe(false)
   })
 
+  it('uses receiver samples rather than the total rays across receiver passes', () => {
+    const first = createRayTraceResultFixture()
+    first.total_rays = 200
+    first.metrics.receiver_001 = { error_estimate_sample_count: 100 }
+    const second = structuredClone(first)
+    second.total_rays = 400
+    second.metrics.receiver_001 = { error_estimate_sample_count: 200 }
+
+    const merged = mergeConvergenceRayTraceResults(first, second)
+
+    expect(merged.total_rays).toBe(600)
+    expect(merged.metrics.receiver_001).toMatchObject({ error_estimate_sample_count: 300 })
+  })
+
   it('rejects a noisy Peak even when total and bright-area errors are small', () => {
     const metric = {
       hit_count: 1000, peak_effective_sample_count: 100,

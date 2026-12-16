@@ -2244,7 +2244,11 @@ export function createWorkspaceStore(): WorkspaceStoreApi {
         set((state) => ({
           transformRules: [
             ...state.transformRules.filter(
-              (item) => item.ruleId !== normalized.ruleId,
+              (item) =>
+                item.ruleId !== normalized.ruleId &&
+                !(normalized.targetType === 'component' &&
+                  item.targetType === 'component' &&
+                  item.componentId === normalized.componentId),
             ),
             normalized,
           ],

@@ -813,6 +813,36 @@ describe('Step 07·08 feature editors', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it('edits and resets a copied transform whose rule ID belongs to the source component', () => {
+    const component = createSceneFixture().components[0]
+    workspaceStore.getState().actions.upsertTransformRule({
+      ruleId: 'transform-component-20',
+      componentId: component.component_id,
+      targetType: 'component',
+      selectionMethod: 'click',
+      faceIds: [],
+      move: { x: 1, y: 2, z: 3 },
+      tilt: { x: 4, y: 0, z: 0 },
+      enabled: true,
+    })
+    render(
+      <AppProviders>
+        <TransformEditorDialog open onOpenChange={vi.fn()} component={component} componentName="Cover Deco" />
+      </AppProviders>,
+    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'x' }), { target: { value: '8' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply transform' }))
+    expect(workspaceStore.getState().transformRules).toMatchObject([
+      { ruleId: 'transform-component-20', move: { x: 8, y: 2, z: 3 } },
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply transform' }))
+    expect(workspaceStore.getState().transformRules).toMatchObject([
+      { ruleId: 'transform-component-20', move: { x: 0, y: 0, z: 0 }, tilt: { x: 0, y: 0, z: 0 } },
+    ])
+  })
+
   it('creates a component transform rule with a custom tilt pivot', () => {
     const component = createSceneFixture().components[0]
     const onOpenChange = vi.fn()

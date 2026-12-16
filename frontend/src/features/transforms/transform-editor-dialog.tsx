@@ -86,25 +86,19 @@ export function TransformEditorDialog({
         ),
     )
   }, [component, roiScopes])
-  const ruleId = component ? buildRuleId(component.component_id) : ''
-  const currentRule =
-    transformRules.find((rule) => rule.ruleId === ruleId) ?? null
+  const currentRule = transformRules.find(
+    (rule) =>
+      rule.componentId === component?.component_id &&
+      rule.targetType === 'component',
+  )
 
   useEffect(() => {
     if (!open || !component) return
-    // A legacy Local-faces rule (from a project saved before that feature
-    // was removed) can share this component but never this ruleId - only
-    // the component-level rule feeds this dialog now.
-    const componentRule = transformRules.find(
-      (rule) =>
-        rule.componentId === component.component_id &&
-        rule.targetType === 'component',
-    )
-    setMove(componentRule?.move ?? zeroVector())
-    setTilt(componentRule?.tilt ?? zeroVector())
-    setPivotMode(componentRule?.pivot ? 'custom' : 'center')
-    setPivot(componentRule?.pivot ?? componentBoundsCenter(component))
-  }, [component, open, transformRules])
+    setMove(currentRule?.move ?? zeroVector())
+    setTilt(currentRule?.tilt ?? zeroVector())
+    setPivotMode(currentRule?.pivot ? 'custom' : 'center')
+    setPivot(currentRule?.pivot ?? componentBoundsCenter(component))
+  }, [component, currentRule, open])
 
   // A pick made in the viewer while this dialog was open lands here as a
   // point in the shared store (the viewer has no direct reference back to
@@ -155,8 +149,12 @@ export function TransformEditorDialog({
 
   const handleApply = () => {
     if (!component || !canApply) return
+    let ruleId = currentRule?.ruleId ?? buildRuleId(component.component_id)
+    if (!currentRule && transformRules.some((rule) => rule.ruleId === ruleId)) {
+      ruleId = `${ruleId}-${crypto.randomUUID()}`
+    }
     const rule: ComponentTransformRule = {
-      ruleId: buildRuleId(component.component_id),
+      ruleId,
       componentId: component.component_id,
       targetType: 'component',
       selectionMethod: 'click',

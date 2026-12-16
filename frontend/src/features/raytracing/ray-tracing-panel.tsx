@@ -2306,10 +2306,15 @@ export function RayTracingPanel({
     }
     if (config.auto_convergence) {
       try {
-        accumulatedResult = mergeConvergenceRayTraceResults(
-          convergenceAggregateRef.current,
-          job.result,
-        )
+        const performance = job.result.metrics._performance_summary
+        const incompleteReceiverPasses =
+          (job.phase === 'stopped' || job.stopped_early) &&
+          performance && typeof performance === 'object' &&
+          'receiver_pass_count' in performance &&
+          Number(performance.receiver_pass_count) > 1
+        accumulatedResult = incompleteReceiverPasses
+          ? convergenceAggregateRef.current ?? job.result
+          : mergeConvergenceRayTraceResults(convergenceAggregateRef.current, job.result)
       } catch {
         autoConvergenceActiveRef.current = false
         singleRunSetupRef.current = null
@@ -2602,7 +2607,9 @@ export function RayTracingPanel({
               빛을 받아 hit을 집계하는 수광면입니다. Datum plane은 좌표를
               직접 입력해 배치하고, Current view는 지금 3D Viewer 카메라가
               보고 있는 화면을 그대로 Receiver로 등록합니다. Acceptance
-              각도 안으로 들어오는 ray만 hit으로 집계됩니다.
+              각도 안으로 들어오는 ray만 hit으로 집계됩니다. 수광면의 위치·방향·크기·
+              해상도가 같으면 한 번 추적하고 수용각별로 집계합니다. 다른 수광면과
+              Receiver Diagnostics는 각각 추적합니다.
             </HelpTooltip>
           </div>
           <Badge variant="outline">{receivers.length}</Badge>

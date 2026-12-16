@@ -3,6 +3,7 @@ import copy
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from unittest import TestCase
 
@@ -91,10 +92,17 @@ class ApiResumeTests(TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.builders=0; self.runners=0; self.threads=[]
+        self.receiver_count = 1
+        self.add_shared_angle = False
         self.first_chunk=threading.Event(); self.release=threading.Event(); self.gate_at=8
         def builder(scene,payload):
             self.builders+=1
             result=trace_fixture(payload["emitters"][0]["ray_count"])
+            result.receivers = result.receivers[:self.receiver_count]
+            if self.add_shared_angle:
+                result.receivers.append(replace(
+                    result.receivers[0], receiver_id="shared_narrow", acceptance_angle_deg=10,
+                ))
             result.config.seed=payload.get("config",{}).get("seed",42)
             return result
         def runner(trace,progress_callback=None,should_stop=None,pause_callback=None):
@@ -163,6 +171,23 @@ class ApiResumeTests(TestCase):
         self.assertEqual(third["resumed_from_job_id"],second["job_id"])
         self.assertEqual(self.terminal(third)["result"]["total_rays"],80)
         self.assertEqual((self.builders,self.runners),(1,1))
+
+    def test_multi_receiver_resume_finishes_each_pass_on_the_same_worker(self):
+        self.receiver_count = 2
+        self.add_shared_angle = True
+        wide, opposite = receivers()[:2]
+        narrow = replace(wide, receiver_id="shared_narrow", acceptance_angle_deg=10)
+        self.payload["receivers"] = [receiver.to_dict() for receiver in (wide, opposite, narrow)]
+        paused = self.pause_first()
+        self.assertEqual(paused["total_rays"], 160)
+        self.assertIn("shared_narrow", paused["result"]["metrics"])
+        resumed = self.runtime.start_raytrace_job(self.payload)
+        final = self.terminal(resumed)
+        self.assertEqual(final["phase"], "completed")
+        self.assertEqual(final["processed_rays"], 160)
+        self.assertEqual(len(final["result"]["receiver_grids"]), 3)
+        self.assertEqual((self.builders, self.runners), (1, 2))
+        self.assertEqual(len(set(self.threads)), 1)
 
     def test_batch_resumes_after_reloading_the_same_scene(self):
         self.payload["resume_scope"] = "batch:example:case-1"

@@ -27,6 +27,11 @@ from leakage_simulator.raytrace_bridge import (
 )
 from leakage_simulator.bsdf_guard import validate_bsdf_request
 from leakage_simulator.raytracer import run_direct_ray_trace
+from leakage_simulator.api.receiver_passes import (
+    receiver_pass_count,
+    requested_receiver_pass_count,
+    trace_receiver_passes,
+)
 from leakage_simulator.roi import build_scene_payload
 from leakage_simulator.section_cap import build_section_cap_contours
 from leakage_simulator.composite_scene import merge_scene_meshes, merge_scene_payloads
@@ -1133,6 +1138,7 @@ class ApiRuntime:
             for emitter in request_payload.get("emitters", [])
             if isinstance(emitter, dict) and emitter.get("enabled", True)
         )
+        requested_ray_count *= requested_receiver_pass_count(request_payload)
         job_id = uuid.uuid4().hex
         job = {
             "job_id": job_id,
@@ -1336,7 +1342,7 @@ class ApiRuntime:
             ),
         )
         trace_started = time.perf_counter()
-        result = self._trace_runner(trace_input)
+        result = trace_receiver_passes(self._trace_runner, trace_input)
         post_started = time.perf_counter()
         payload = result.to_dict()
         finished = time.perf_counter()
@@ -2109,6 +2115,12 @@ class ApiRuntime:
                 for emitter in trace_input.emitters
                 if emitter.enabled
             )
+            total_ray_count *= receiver_pass_count(
+                getattr(trace_input, "receivers", ()),
+                observer=getattr(trace_input, "observer_probe", None) is not None
+                or getattr(trace_input, "escape_collection", None) is not None,
+                diagnostics=getattr(getattr(trace_input, "config", None), "receiver_diagnostics", False),
+            )
             trace_started_at = time.perf_counter()
             report_phase("tracing")
 
@@ -2224,7 +2236,7 @@ class ApiRuntime:
             runner_options = dict(progress_callback=report_progress,should_stop=should_stop)
             if session is not None:
                 runner_options["pause_callback"] = pause_worker
-            result = self._trace_runner(trace_input, **runner_options)
+            result = trace_receiver_passes(self._trace_runner, trace_input, **runner_options)
             post_started = time.perf_counter()
             report_phase("serializing")
             trace_elapsed_sec = post_started - trace_started_at
