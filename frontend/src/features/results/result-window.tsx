@@ -1,3 +1,4 @@
+import { cadExportFilename } from '@/lib/cad-export-filename'
 import {
   useEffect,
   useMemo,
@@ -2764,10 +2765,14 @@ export function RayTraceResultWindow({
     onDeleteCaseReceiverResult?.(reportCaseId, receiverId)
   }
 
+  const exportableCases = selectedCases.length > 0 ? selectedCases : analysisCases
+  const exportCadName = exportableCases.find(item => item.case_id === reportCaseId)?.cad_name ||
+    baselineCase?.cad_name || exportableCases[0]?.cad_name || scene?.metadata.source_file
+
   const exportCases = async () => {
-    const cases = selectedCases.length > 0 ? selectedCases : analysisCases
+    const cases = exportableCases
     if (cases.length === 0) return
-    const fileName = `ray-analysis-${new Date().toISOString().slice(0, 10)}.bitsam-report`
+    const fileName = cadExportFilename(exportCadName, 'bitsam-report')
     const createReport = () => {
       const payload: AnalysisCaseFile = {
         format: 'tv-leakage-analysis-cases',
@@ -2785,7 +2790,7 @@ export function RayTraceResultWindow({
   }
 
   const exportExcel = async () => {
-    const cases = selectedCases.length > 0 ? selectedCases : analysisCases
+    const cases = exportableCases
     if (cases.length === 0) return
     const createExcel = () => createExcelWorkbook([
       ...analysisExcelSheets(cases, baselineCase, receiverCompareScope),
@@ -2797,7 +2802,7 @@ export function RayTraceResultWindow({
         correspondingPeak: correspondingReceiverPeakNit,
       }),
     ])
-    const fileName = `ray-analysis-${new Date().toISOString().slice(0, 10)}.xlsx`
+    const fileName = cadExportFilename(exportCadName, 'xlsx')
     await saveAnalysisExport(fileName, createExcel, [{
       description: 'Excel Workbook',
       accept: {

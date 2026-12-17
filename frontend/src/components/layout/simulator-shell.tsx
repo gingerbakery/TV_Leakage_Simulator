@@ -1,4 +1,5 @@
 import { useReceiverViewSweepManager } from '@/features/raytracing/receiver-view-sweep-manager'
+import { cadExportFilename } from '@/lib/cad-export-filename'
 import { ReceiverViewSweepDialog } from '@/features/raytracing/receiver-view-sweep-dialog'
 import { formatReceiverViewSweepProgress } from '@/features/raytracing/receiver-view-sweep'
 import {
@@ -656,9 +657,11 @@ export function SimulatorShell() {
     }
 
     const name = loadedWorkspaceName?.trim() || workspaceProjectName(snapshot.cadCases)
-    const destination = await chooseWorkspaceSaveTarget(name)
-    if (destination.handle === null) return
+    const activeCase = snapshot.cadCases.find(item => item.caseId === snapshot.activeCadCaseId)
     const savedAt = new Date()
+    const fileName = cadExportFilename(activeCase?.cad.displayName || activeCase?.cad.path, 'bitsam', savedAt)
+    const destination = await chooseWorkspaceSaveTarget(fileName)
+    if (destination.handle === null) return
     const cases: PortableWorkspaceSaveCase[] = []
     for (let index = 0; index < snapshot.cadCases.length; index += 1) {
       const item = snapshot.cadCases[index]
@@ -716,9 +719,7 @@ export function SimulatorShell() {
       setProjectProgress,
       undefined,
       destination,
-    )
-    const activeCase = snapshot.cadCases.find(
-      (item) => item.caseId === snapshot.activeCadCaseId,
+      fileName,
     )
     if (activeCase) {
       const activeAccessoryPaths = (activeCase.accessoryCads ?? [])
@@ -747,7 +748,7 @@ export function SimulatorShell() {
     if (!saved.cancelled) {
       setProjectFileNotice({
         operation: 'save',
-        fileName: `${name}.bitsam`,
+        fileName,
         includesCad: true,
         includesResult: cases.some((item) => !!(item.project.analysis_result || item.project.preview_result)),
         downloadStarted: !!saved.downloaded,

@@ -262,13 +262,17 @@ class BitsamWorkspacePackageTests(unittest.TestCase):
 
     def test_api_exports_downloads_and_imports_workspace(self) -> None:
         with TestClient(create_app(self.runtime)) as client:
-            exported = client.post("/api/projects/export-workspace", json=self.request)
+            filename = "261217_case-one.bitsam"
+            exported = client.post("/api/projects/export-workspace", json={**self.request, "filename": filename})
             self.assertEqual(exported.status_code, 200, exported.text)
+            self.assertEqual(exported.json()["filename"], filename)
             downloaded = client.get(exported.json()["download_url"])
             self.assertEqual(downloaded.status_code, 200)
+            self.assertIn(filename, downloaded.headers["content-disposition"])
             imported = client.post("/api/projects/import", content=downloaded.content)
             self.assertEqual(imported.status_code, 200, imported.text)
             self.assertEqual(imported.json()["scope"], "workspace")
+            self.assertEqual(imported.json()["workspace_name"], self.request["workspace_name"])
             self.assertEqual(len(imported.json()["cases"]), 2)
             self.assertEqual(
                 imported.json()["cases"][1]["accessory_cads"][0]["accessoryId"],

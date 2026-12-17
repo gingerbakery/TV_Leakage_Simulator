@@ -790,7 +790,7 @@ describe('Step 11 result UI', () => {
     expect(showSaveFilePicker).toHaveBeenCalledWith(
       expect.objectContaining({
         suggestedName: expect.stringMatching(
-          /^ray-analysis-\d{4}-\d{2}-\d{2}\.bitsam-report$/,
+          /^\d{6}_Report-a\.bitsam-report$/,
         ),
       }),
     )
@@ -839,7 +839,7 @@ describe('Step 11 result UI', () => {
     expect(showSaveFilePicker).toHaveBeenCalledWith(
       expect.objectContaining({
         suggestedName: expect.stringMatching(
-          /^ray-analysis-\d{4}-\d{2}-\d{2}\.xlsx$/,
+          /^\d{6}_Report-a\.xlsx$/,
         ),
         types: [expect.objectContaining({
           accept: {

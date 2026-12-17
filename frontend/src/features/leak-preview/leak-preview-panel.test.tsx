@@ -52,6 +52,7 @@ it('exports the stored Preview workbook and delegates BITSAM saving from the rep
     static revokeObjectURL = vi.fn()
   })
   vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 11, 17, 12))
   try {
     render(<AppProviders><LeakPreviewPanel scene={createSceneFixture()} onOpenPrecision={() => undefined} onSaveProject={onSaveProject} /></AppProviders>)
     act(() => leakPreviewStore.getState().setDetection(saved.result, saved.points, saved.candidates))
@@ -61,7 +62,7 @@ it('exports the stored Preview workbook and delegates BITSAM saving from the rep
     expect(createObjectURL).toHaveBeenCalledWith(expect.objectContaining({
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     }))
-    expect(clickDownload.mock.contexts[0]).toHaveProperty('download', 'preview-report.xlsx')
+    expect(clickDownload.mock.contexts[0]).toHaveProperty('download', '261217_Report-fixture.xlsx')
     fireEvent.click(screen.getByRole('button', { name: '.bitsam 저장' }))
     expect(onSaveProject).toHaveBeenCalledOnce()
     vi.runOnlyPendingTimers()

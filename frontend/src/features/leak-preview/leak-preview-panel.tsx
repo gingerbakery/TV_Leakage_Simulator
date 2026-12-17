@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom'
+import { cadExportFilename } from '@/lib/cad-export-filename'
 import { leakPreviewPointsInRoi, precisionPreviewRoiLabel, previewDisplayRois } from '@/features/viewer/leak-preview-roi'
 import { createObserverObservationIndex, highestObservedLuminance, representativeObservations, resolveDisplayedObserverPoint, withObserverAreaFootprint } from './observer-point-selection'
 import { pointListGroups, type PointListGrouping } from './point-list-groups'
@@ -794,7 +795,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
     const url = URL.createObjectURL(workbook)
     const link = document.createElement('a')
     link.href = url
-    link.download = 'preview-report.xlsx'
+    link.download = cadExportFilename(activeCad?.displayName || scene?.metadata.source_file, 'xlsx')
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }

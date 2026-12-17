@@ -138,14 +138,17 @@ describe('portable BITSAM packages', () => {
     const close = vi.fn(async () => undefined)
     const picker = vi.fn(async () => ({ createWritable: async () => ({ write, close }) }))
     Object.assign(window, { showSaveFilePicker: picker })
-    const destination = await chooseWorkspaceSaveTarget('TV workspace')
+    const fileName = '261217_case.bitsam'
+    const destination = await chooseWorkspaceSaveTarget(fileName)
     picker.mockRejectedValue(new DOMException('activation expired', 'SecurityError'))
     const { project } = fixture()
     const client = mockClient()
     const saved = await savePortableWorkspace('TV workspace', 'case-a', [{
       caseId: 'case-a', order: 1, visible: true, cadPath: 'case.step', accessoryCads: [], project,
-    }], vi.fn(), client, destination)
+    }], vi.fn(), client, destination, fileName)
     expect(picker).toHaveBeenCalledOnce()
+    expect(picker).toHaveBeenCalledWith(expect.objectContaining({ suggestedName: fileName }))
+    expect(client.exportWorkspace).toHaveBeenCalledWith('TV workspace', 'case-a', expect.any(Array), fileName)
     expect(close).toHaveBeenCalledOnce()
     expect(saved.downloaded).toBe(false)
   })

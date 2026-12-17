@@ -763,7 +763,10 @@ class ApiRuntime:
             path.unlink(missing_ok=True)
             raise
 
-        name = self._download_name(workspace_name, "workspace")
+        filename = request.get("filename")
+        if not isinstance(filename, str) or not 0 < len(filename) <= 256:
+            filename = workspace_name
+        name = self._download_name(filename, "workspace")
         with self._state_lock:
             self._project_exports[export_id] = (path, name, time.time())
         return {

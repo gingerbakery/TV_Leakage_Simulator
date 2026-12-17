@@ -95,11 +95,13 @@ export function createPortableProjectClient(options: HttpClientOptions = {}) {
       workspaceName: string,
       activeCaseId: string,
       cases: PortableWorkspaceSaveCase[],
+      fileName?: string,
     ) {
       return http.requestJson<PackageExport>('/api/projects/export-workspace', {
         method: 'POST',
         json: {
           workspace_name: workspaceName,
+          filename: fileName,
           active_case_id: activeCaseId,
           cases: cases.map((item) => ({
             case_id: item.caseId,
@@ -288,18 +290,17 @@ export async function savePortableWorkspace(
   onProgress: (message: string) => void,
   client: PortableWorkspaceExportClient = portableClient,
   destination?: PackageSaveTarget,
+  fileName?: string,
 ): Promise<{ cancelled: boolean; downloaded?: boolean; caseCount?: number; traceCached?: boolean }> {
   if (cases.length === 0) {
     throw new BitsamProjectError('저장할 Case가 없습니다.')
   }
-  const handle = destination ? destination.handle : (await chooseWorkspaceSaveTarget(workspaceName)).handle
+  const handle = destination ? destination.handle : (await chooseWorkspaceSaveTarget(fileName ?? workspaceName)).handle
   if (handle === null) return { cancelled: true }
   onProgress(`전체 Workspace 패키징 중 · ${cases.length}개 Case`)
-  const prepared = await client.exportWorkspace(
-    workspaceName,
-    activeCaseId,
-    cases,
-  )
+  const prepared = fileName
+    ? await client.exportWorkspace(workspaceName, activeCaseId, cases, fileName)
+    : await client.exportWorkspace(workspaceName, activeCaseId, cases)
   const saved = await savePreparedPackage(prepared, handle, onProgress, client)
   return {
     ...saved,
