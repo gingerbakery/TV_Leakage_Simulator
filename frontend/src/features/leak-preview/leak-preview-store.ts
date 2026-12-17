@@ -102,6 +102,7 @@ interface LeakPreviewState {
   selectedCandidateId: string | null
   selectedObservation: ObserverPointSelection | null
   selectedGroupCandidateIds: string[]
+  groupDragSelection: 'armed' | string[] | null
   selectCandidateGroup(candidateIds: string[]): void
   candidateRevealRequest: { candidateId: string } | null
   ignoreAreaSelectionArmed: boolean
@@ -237,6 +238,7 @@ const store = createStore<LeakPreviewState>()((set, get) => {
   selectedCandidateId: null,
   selectedObservation: null,
   selectedGroupCandidateIds: [],
+  groupDragSelection: null,
   candidateRevealRequest: null,
   ignoreAreaSelectionArmed: false,
   activeIgnoreAreaId: null,
@@ -290,6 +292,7 @@ const store = createStore<LeakPreviewState>()((set, get) => {
           selectedCandidateId: null,
           selectedObservation: null,
           selectedGroupCandidateIds: [],
+          groupDragSelection: null,
           candidateRevealRequest: null,
           ignoreAreaSelectionArmed: false,
           activeIgnoreAreaId: null,
@@ -329,6 +332,7 @@ const store = createStore<LeakPreviewState>()((set, get) => {
   setJobId: (jobId) => set({ jobId }),
   setRunSignature: (runSignature) => set({ runSignature }),
   setDetection: (result, points, candidates) => setDetectionAndPersist({
+    groupDragSelection: null,
     result,
     resultRestored: false,
     points,
@@ -347,6 +351,7 @@ const store = createStore<LeakPreviewState>()((set, get) => {
       selectedObservation: state.selectedCandidateId === candidateId ? null : state.selectedObservation }
   }),
   clearDetection: () => setDetectionAndPersist({
+    groupDragSelection: null,
     jobId: null,
     result: null,
     resultRestored: false,
@@ -471,6 +476,7 @@ const store = createStore<LeakPreviewState>()((set, get) => {
     const restored = projectState ?? createDefaultLeakPreviewProjectState()
     set({
       ...structuredClone(restored),
+      groupDragSelection: null,
       displayFilter: { ...defaultLeakDisplayFilter, ...restored.displayFilter },
       blockers: structuredClone(migrateAllowedAreas(restored.blockers, restored.ignoreAreas, restored.ignoreAreasVisible)),
       ignoreAreas: [],
@@ -498,6 +504,7 @@ const store = createStore<LeakPreviewState>()((set, get) => {
     })
   },
   clear: () => set({
+    groupDragSelection: null,
     displayFilter: { ...defaultLeakDisplayFilter },
     detectionMode: 'escape_directions',
     observer: { ...defaultObserverSettings },

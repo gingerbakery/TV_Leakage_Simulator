@@ -1,3 +1,6 @@
+import { expandBlockerGroups } from './blocker-groups'
+import type { LeakPreviewBlocker } from './leak-preview-model'
+
 /** Compare analysis values independently of JSON property insertion order.
  * Arrays retain their order: emitter/transform ordering can affect execution.
  */
@@ -37,6 +40,20 @@ export function samePreviewSignature(a: string | null, b: string | null): boolea
       return previewSignature(value)
     }
     return normalize(a) === normalize(b)
+  } catch {
+    return false
+  }
+}
+
+export function previewBlockerInputs(blockers: LeakPreviewBlocker[]) {
+  return expandBlockerGroups(blockers).map(({ visible: _visible, label: _label, ...blocker }) => blocker)
+}
+
+export function previewBlockersChanged(signature: string | null, blockers: LeakPreviewBlocker[]): boolean {
+  if (!signature) return false
+  try {
+    const saved = JSON.parse(signature)?.blockers
+    return Array.isArray(saved) && previewSignature(saved) !== previewSignature(previewBlockerInputs(blockers))
   } catch {
     return false
   }

@@ -3,10 +3,12 @@ import type { LeakPreviewPoint } from '@/features/leak-preview/leak-preview-mode
 import { emitterPointInRoi } from './emitter-roi-display'
 
 export const localForwardRoiLabel = 'Preview ROI 국부'
+export const precisionPreviewRoiLabel = 'Preview ROI'
 
-export function hideLocalForwardRois(scopes: RoiScope[]): RoiScope[] {
-  return scopes.filter(scope => !(scope.source === 'box' && scope.observerView &&
-    scope.scopeId.startsWith(localForwardRoiLabel + ' ')))
+export function previewDisplayRois(scopes: RoiScope[]): RoiScope[] {
+  return scopes.filter(scope => !(scope.source === 'box' &&
+    ((scope.observerView && scope.scopeId.startsWith(localForwardRoiLabel + ' ')) ||
+      (scope.emissionOnly && scope.scopeId.startsWith(precisionPreviewRoiLabel + ' ')))))
 }
 
 /** Display filtering only: preserve the detection result for ROI toggles. */

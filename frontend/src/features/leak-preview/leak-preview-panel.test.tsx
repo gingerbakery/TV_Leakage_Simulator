@@ -116,6 +116,40 @@ it('prepares the candidate with existing emitters and removes local forward prep
   expect(state.receivers).toHaveLength(1)
 })
 
+it('prepares a second point from the retained Preview after the completed job record is unavailable', () => {
+  const scene = createSceneFixture()
+  const saved = createSavedLeakPreviewFixture()
+  const second = { ...saved.candidates[0], id: 'second-point' }
+  const onOpenPrecision = vi.fn()
+  const renderPanel = () => render(<AppProviders><LeakPreviewPanel scene={scene} onOpenPrecision={onOpenPrecision} /></AppProviders>)
+  mocks.job = { job_id: 'completed-preview', status: 'completed', result: saved.result }
+  const firstView = renderPanel()
+  act(() => {
+    const preview = leakPreviewStore.getState()
+    preview.setDetection(saved.result, saved.points, [saved.candidates[0], second])
+    preview.setJobId('completed-preview')
+    preview.selectCandidate(saved.candidates[0].id)
+  })
+  openPreviewSection('대표 Ray 선택')
+  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  expect(onOpenPrecision).toHaveBeenCalledTimes(1)
+  firstView.unmount()
+  act(() => {
+    const workspace = workspaceStore.getState()
+    for (const roi of workspace.roiScopes) workspace.actions.setRoiScopeActive(roi.id, false)
+    leakPreviewStore.getState().selectCandidate(second.id, 'viewer')
+  })
+  mocks.job = undefined
+  mocks.queryError = new Error('job record unavailable')
+  renderPanel()
+  openPreviewSection('대표 Ray 선택')
+  const prepare = screen.getByRole<HTMLButtonElement>('button', { name: '정밀해석 준비' })
+  expect(prepare.disabled).toBe(false)
+  fireEvent.click(prepare)
+  expect(onOpenPrecision).toHaveBeenCalledTimes(2)
+  expect(leakPreviewStore.getState().selectedCandidateId).toBe(second.id)
+})
+
 it('prepares both Face emission directions and preserves an edited Aim on repeated preparation', () => {
   const scene = createSceneFixture()
   const saved = createSavedLeakPreviewFixture()

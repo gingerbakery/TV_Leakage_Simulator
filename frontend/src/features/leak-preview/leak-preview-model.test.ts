@@ -1015,6 +1015,9 @@ it('groups different interior paths by opening identity and preserves separate n
   expect(result.points).toHaveLength(3)
   expect(result.points.map(point => point.position)).toEqual([[0,0,0],[100,0,0],[.1,0,0]])
   expect(result.candidates[0].representativePath).toEqual(a.representativePath)
+  const selected = groupObserverCandidates(points, [a,b,c], 3, new Set(['a','c']))
+  expect(selected.candidates.map(candidate => candidate.sourceCandidateIds)).toEqual([['a','c'], ['b']])
+  expect(selected.points.map(point => point.candidateId)).toEqual(['a','b','a'])
 })
 
 it('preserves a faint oblique direct path when grouping it with a brighter reflected view at zero nit', () => {

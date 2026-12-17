@@ -11,6 +11,7 @@ import { groupObserverMarkers, createObserverObservationIndex, resolveDisplayedO
 import { FullViewPipFrame } from './full-view-pip-frame'
 import { fullViewPipRect, type FullViewPipSize } from './full-view-pip-layout'
 import { expandBlockerGroups } from '@/features/leak-preview/blocker-groups'
+import { previewBlockersChanged } from '@/features/leak-preview/leak-preview-signature'
 import { findCadHoleLoops, pickRoundCadHole, type CadHoleLoop } from '@/features/leak-preview/hole-recognition'
 import { syncBlockerDisplays, syncBlockerSectionCaps, pickBlocker } from './blocker-display'
 import { isLeakPreviewPointHighlighted, observerProbeSummary, verifiedLeakPreviewSurfacePoints } from '@/features/leak-preview/leak-preview-model'
@@ -2034,6 +2035,7 @@ export function ThreeViewerCanvas({
   )
   const actions = useWorkspaceStore(workspaceSelectors.actions)
   const leakPreviewPoints = useLeakPreviewStore((state) => state.points)
+  const leakGroupSelection = useLeakPreviewStore(state => state.groupDragSelection)
   const observerCameraRequest = useLeakPreviewStore(state => state.cameraViewRequest)
   const previousObserverCamera = useRef<ReturnType<typeof captureObserverCamera> | null>(null)
   const leakPreviewResult = useLeakPreviewStore((state) => state.result)
@@ -2094,6 +2096,9 @@ export function ThreeViewerCanvas({
     observationIndex, pointViewMode, fixedLeakView?.[0], fixedLeakView?.[1]])
   const leakPreviewIgnoreAreas = useLeakPreviewStore((state) => state.ignoreAreas)
   const leakPreviewBlockers = useLeakPreviewStore((state) => state.blockers)
+  const leakPreviewRunSignature = useLeakPreviewStore(state => state.runSignature)
+  const staleBlockerPaths = useMemo(() => previewBlockersChanged(leakPreviewRunSignature, leakPreviewBlockers),
+    [leakPreviewRunSignature, leakPreviewBlockers])
   const selectedBlocker = useLeakPreviewStore((state) => state.selectedBlocker)
   const leakPreviewIgnoreAreasVisible = useLeakPreviewStore((state) => state.ignoreAreasVisible)
   const leakPreviewBlockersVisible = useLeakPreviewStore((state) => state.blockersVisible)
@@ -3133,6 +3138,20 @@ export function ThreeViewerCanvas({
         point.y <= rect.y + rect.height
       )
     }
+    let leakGroupDrag = false
+    const handleLeakGroupPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0 || leakPreviewStore.getState().groupDragSelection !== 'armed' ||
+        (runtime.roiPreviewRoot.visible && pointInPipViewport(canvasPoint(event)))) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      activePointerId = event.pointerId
+      leakGroupDrag = true
+      const { x, y } = canvasPoint(event)
+      const selection = { startX: x, startY: y, currentX: x, currentY: y }
+      boxDragRef.current = selection
+      setBoxDrag(selection)
+      canvas.setPointerCapture(event.pointerId)
+    }
     const handlePointerDown = (event: PointerEvent) => {
       activePointerId = event.pointerId
       if (
@@ -3319,6 +3338,32 @@ export function ThreeViewerCanvas({
         const movement =
           Math.abs(completedSelection.currentX - completedSelection.startX) +
           Math.abs(completedSelection.currentY - completedSelection.startY)
+        if (leakGroupDrag) {
+          leakGroupDrag = false
+          const preview = leakPreviewStore.getState()
+          if (preview.groupDragSelection !== 'armed' || movement <= 8) return
+          const { startX, startY, currentX, currentY } = completedSelection
+          const { width, height } = canvas.getBoundingClientRect()
+          const { markers } = runtime.leakMarkerOcclusion
+          const points = (markers.userData.displayPoints ?? []) as typeof preview.points
+          const ids = new Set<string>()
+          const world = new Vector3()
+          const projected = new Vector3()
+          camera.updateMatrixWorld()
+          for (const point of markers.visible ? points : []) {
+            if (!point.candidateId || ids.has(point.candidateId)) continue
+            world.fromArray(point.position)
+            projected.copy(world).project(camera)
+            const x = (projected.x + 1) * width / 2
+            const y = (1 - projected.y) * height / 2
+            if (projected.z >= -1 && projected.z <= 1 &&
+              x >= Math.min(startX, currentX) && x <= Math.max(startX, currentX) &&
+              y >= Math.min(startY, currentY) && y <= Math.max(startY, currentY) &&
+              runtime.leakMarkerOcclusion.isPointVisible(world, camera)) ids.add(point.candidateId)
+          }
+          leakPreviewStore.setState({ groupDragSelection: [...ids] })
+          return
+        }
         if (movement <= 8) {
           if (emitterSurfaceBoxOperation) {
             const hit = resolveSurfaceHit(event.clientX, event.clientY)
@@ -3819,6 +3864,7 @@ export function ThreeViewerCanvas({
       onStatusMessage('Camera preset · Fit (F)')
     }
     const handlePointerCancel = () => {
+      leakGroupDrag = false
       activePointerId = null
       pointerDown = null
       rightPointerDown = null
@@ -3970,6 +4016,7 @@ export function ThreeViewerCanvas({
       blockerReferenceSurfaceRef.current = null
       onStatusMessage('Block 추가 종료 · 생성된 형상 유지')
     })
+    canvas.addEventListener('pointerdown', handleLeakGroupPointerDown, true)
     canvas.addEventListener('pointerdown', handlePointerDown)
     canvas.addEventListener('pointermove', handlePointerMove)
     canvas.addEventListener('pointerup', handlePointerUp)
@@ -3986,6 +4033,7 @@ export function ThreeViewerCanvas({
     return () => {
       window.cancelAnimationFrame(animationFrame)
       resizeObserver.disconnect()
+      canvas.removeEventListener('pointerdown', handleLeakGroupPointerDown, true)
       canvas.removeEventListener('pointerdown', handlePointerDown)
       canvas.removeEventListener('pointermove', handlePointerMove)
       canvas.removeEventListener('pointerup', handlePointerUp)
@@ -4062,6 +4110,7 @@ export function ThreeViewerCanvas({
 
     if (!leakPreviewVisualizationVisible) return
     const selectedGroupSet = new Set(selectedLeakGroupIds)
+    const dragGroupSet = new Set(Array.isArray(leakGroupSelection) ? leakGroupSelection : [])
     if (visibleLeakPreviewPoints.length > 0) {
     const cachedHalo = reuseMarkers ? markers.getObjectByName('leak-preview-glow-halo') as Points | undefined : undefined
     const cachedCore = reuseMarkers ? markers.getObjectByName('leak-preview-glow-points') as Points | undefined : undefined
@@ -4079,11 +4128,11 @@ export function ThreeViewerCanvas({
         ? point.candidateId === selectedLeakCandidateId && point.position.every((value,i) => value === selectedObservation.position[i]) &&
           point.observerAngles?.every((value,i) => value === selectedObservation.angles[i])
         : isLeakPreviewPointHighlighted(point, leakHighlight, selectedLeakCandidateId, selectedGroupSet)
-      if (emphasized) {
+      if (dragGroupSet.size ? dragGroupSet.has(point.candidateId ?? '') : emphasized) {
         coreColors.set(selectedCoreColor, index * 3)
         return
       }
-      if (leakHighlight || selectedLeakCandidateId || selectedLeakGroupIds.length) {
+      if (dragGroupSet.size || leakHighlight || selectedLeakCandidateId || selectedLeakGroupIds.length) {
         coreColors.set(dimCoreColor, index * 3)
         return
       }
@@ -4140,7 +4189,7 @@ export function ThreeViewerCanvas({
     }
 
     const selected = selectedLeakObservation
-    if (selected?.representativePath) {
+    if (selected?.representativePath && !staleBlockerPaths) {
       const addArrow = (start: number[], end: number[], color: number, name: string) => {
         const origin = new Vector3(...start)
         const delta = new Vector3(...end).sub(origin)
@@ -4206,7 +4255,7 @@ export function ThreeViewerCanvas({
       outline.renderOrder = 225
       runtime.leakPreviewRoot.add(outline)
     }
-  }, [pointViewMode, selectedLeakObservation, leakHighlight, leakPreviewResult, leakPreviewCandidates, leakPreviewIgnoreAreas, leakPreviewIgnoreAreasVisible, visibleLeakPreviewPoints, leakPreviewVisualizationVisible, scene, selectedLeakCandidateId, selectedLeakGroupIds, transformRules])
+  }, [pointViewMode, selectedLeakObservation, leakHighlight, leakPreviewResult, leakPreviewCandidates, leakPreviewIgnoreAreas, leakPreviewIgnoreAreasVisible, visibleLeakPreviewPoints, leakPreviewVisualizationVisible, scene, selectedLeakCandidateId, selectedLeakGroupIds, leakGroupSelection, staleBlockerPaths, transformRules])
 
   useEffect(() => leakPreviewStore.subscribe((state, previous) => {
     if (state.pointSizePercent === previous.pointSizePercent) return

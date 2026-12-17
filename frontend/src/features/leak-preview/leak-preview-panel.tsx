@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { hideLocalForwardRois, leakPreviewPointsInRoi } from '@/features/viewer/leak-preview-roi'
+import { leakPreviewPointsInRoi, precisionPreviewRoiLabel, previewDisplayRois } from '@/features/viewer/leak-preview-roi'
 import { createObserverObservationIndex, highestObservedLuminance, representativeObservations, resolveDisplayedObserverPoint, withObserverAreaFootprint } from './observer-point-selection'
 import { pointListGroups, type PointListGrouping } from './point-list-groups'
 import { filterLeakDisplay } from './leak-display-filter'
@@ -14,8 +14,7 @@ import { SensorComparisonDialog } from './sensor-comparison-dialog'
 import { installAiReviewExport } from './ai-review-export'
 import { ForwardPathReplayResult } from './forward-path-replay-result'
 import type { ForwardPathReplay } from '@/api/client'
-import { previewSignature, samePreviewSignature } from './leak-preview-signature'
-import { expandBlockerGroups } from './blocker-groups'
+import { previewBlockerInputs, previewBlockersChanged, previewSignature, samePreviewSignature } from './leak-preview-signature'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Cuboid, Eye, EyeOff, LocateFixed, LoaderCircle, Minus, Play, Plus, StopCircle, Trash2 } from 'lucide-react'
@@ -190,6 +189,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
   const directions = useLeakPreviewStore((state) => state.directions)
   const jobId = useLeakPreviewStore((state) => state.jobId)
   const rawCandidates = useLeakPreviewStore((state) => state.candidates)
+  const groupDragSelection = useLeakPreviewStore(state => state.groupDragSelection)
   const rawPoints = useLeakPreviewStore(state => state.points)
   const displayFilter = useLeakPreviewStore(state => state.displayFilter)
   const setDisplayFilter = useLeakPreviewStore(state => state.setDisplayFilter)
@@ -214,7 +214,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
   const currentPointView = useLeakPreviewStore(state => state.currentPointView)
   const selectedPointView = useLeakPreviewStore(state => state.selectedPointView)
   const displayRoiScopes = useWorkspaceStore(state => state.roiScopes)
-  const pointsInRoi = useMemo(() => leakPreviewPointsInRoi(previewPoints, hideLocalForwardRois(displayRoiScopes)), [previewPoints, displayRoiScopes])
+  const pointsInRoi = useMemo(() => leakPreviewPointsInRoi(previewPoints, previewDisplayRois(displayRoiScopes)), [previewPoints, displayRoiScopes])
   const displayedAngle = useMemo(() => pointViewMode === 'all' ? undefined : pointViewMode === 'current' ? currentPointView :
     selectedPointView && [selectedPointView.horizontal, selectedPointView.vertical], [pointViewMode, currentPointView, selectedPointView])
   const displayedObservationIndex = useMemo(() => displayedAngle === undefined ? observationIndex :
@@ -306,9 +306,11 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
     { label: '추적', seconds: activeJob?.trace_elapsed_sec },
     { label: '결과 정리', seconds: activeJob?.post_elapsed_sec },
   ]
-  // A missing response is an unknown job state, not evidence of completion.
-  const isRunning = startMutation.isPending || Boolean(jobId && !activeJob) || activeJob?.status === 'queued' || activeJob?.status === 'running'
-  const queryError = jobId && jobQuery.isError ? `작업 상태 조회 실패 · Job ${jobId} · ${jobQuery.error instanceof Error ? jobQuery.error.message : '서버 응답을 확인할 수 없습니다.'}` : null
+  // Starting Preview clears the previous result. A retained result belongs to
+  // a completed run and can be used while its job record is unavailable.
+  const waitingForJob = Boolean(jobId && !activeJob && !previewResult)
+  const isRunning = startMutation.isPending || waitingForJob || activeJob?.status === 'queued' || activeJob?.status === 'running'
+  const queryError = jobId && jobQuery.isError && !previewResult ? `작업 상태 조회 실패 · Job ${jobId} · ${jobQuery.error instanceof Error ? jobQuery.error.message : '서버 응답을 확인할 수 없습니다.'}` : null
   const terminalStatus = activeJob?.status === 'failed'
     ? `해석 실패 · ${Math.round(activeJob.progress * 100)}% · Job ${activeJob.job_id} · ${activeJob.error || '알 수 없는 서버 오류'}`
     : activeJob?.status === 'cancelled' || (activeJob?.status === 'completed' && (activeJob.phase === 'stopped' || activeJob.stopped_early))
@@ -350,7 +352,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
     transformRules,
     excludedComponentIds,
     deletedComponentIds,
-    blockers: analysisOnly(expandBlockerGroups(blockers)),
+    blockers: previewBlockerInputs(blockers),
     allowedAreas: analysisOnly(ignoreAreas),
   })
   const previewInputSignature = inputSignatureForSceneToken(
@@ -359,7 +361,15 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
   const previewInputsChanged = Boolean(scene && boundSceneToken === scene.metadata.scene_token &&
     runSignature && !samePreviewSignature(runSignature, previewInputSignature))
   const inputChangeMessage = previewInputsChanged && activeJob?.status !== 'failed' && activeJob?.status !== 'cancelled'
-    ? isRunning ? '설정 변경 · 실행 중인 작업은 기존 조건으로 계속 진행합니다.' : '설정 변경 전 결과 · Preview 재실행 필요'
+    ? isRunning ? '설정 변경 · 실행 중인 작업은 기존 조건으로 계속 진행합니다.'
+      : previewBlockersChanged(runSignature, blockers) ? 'Blocker 변경 전 결과 · Preview 재실행 필요'
+      : '설정 변경 전 결과 · Preview 재실행 필요'
+    : null
+  const precisionPreparationBlock = previewInputsChanged ? 'Preview 검사 조건 변경 · 재실행 필요'
+    : validatingCandidateId !== null ? '경로 검증 진행 중'
+    : waitingForJob ? (queryError ? 'Preview 작업 상태 조회 실패' : 'Preview 작업 상태 확인 중')
+    : isRunning ? 'Preview 실행 중'
+    : !selectedCandidate ? (selectedCandidateId && pointViewMode !== 'all' ? '표시 각도에 검출 경로 없음' : '검출점 선택 필요')
     : null
   const canResumePreview = Boolean(job?.resume_available && job.job_id === jobId &&
     samePreviewSignature(runSignature, previewInputSignature) && observer.enabled && observer.measurement === 'radiance')
@@ -377,7 +387,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
   }, [actions, finishBlockerAreaSelection, finishIgnoreAreaSelection])
 
   useEffect(() => {
-    if (!scene || !jobId || job?.job_id !== jobId || job.status !== 'completed') return
+    if (previewResult || !scene || !jobId || job?.job_id !== jobId || job.status !== 'completed') return
     if (!job.result) { setMessage(`결과 누락 · Job ${jobId} · 서버가 완료 결과를 반환하지 않았습니다.`); return }
     if (runSignature && !samePreviewSignature(runSignature, previewInputSignature)) return
     try {
@@ -411,7 +421,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
       console.error(`[Preview] result processing failed | Job ${jobId}`, error)
       setMessage(`결과 처리 실패 · Job ${jobId} · ${error instanceof Error ? error.message : String(error)}`)
     }
-  }, [clearDetection, detectionMode, observer.enabled, observer.measurement, ignoreAreas, job, jobId, previewInputSignature, quality, runSignature, scene, setDetection, transformRules])
+  }, [detectionMode, observer.enabled, observer.measurement, ignoreAreas, job, jobId, previewInputSignature, previewResult, quality, runSignature, scene, setDetection, transformRules])
 
   useEffect(() => {
     if (job?.status !== 'cancelled') return
@@ -652,7 +662,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
       setMessage('후보 위치에서 ROI로 만들 CAD Face를 찾지 못했습니다.')
       return
     }
-    const roiLabel = 'Preview ROI'
+    const roiLabel = precisionPreviewRoiLabel
     const existingRoi = workspaceStore.getState().roiScopes.find(scope =>
       scope.source === 'box' && scope.emissionOnly && scope.scopeId.startsWith(roiLabel + ' ') &&
       scope.clipBox && scope.clipBox.plane === clipBox.plane &&
@@ -1173,18 +1183,37 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
             {listGrouping !== 'none' ? <select aria-label="Point 그룹 필터" className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-1" value={groupFilter} onChange={event => { setGroupFilter(event.currentTarget.value); setCandidatePage(0) }}><option value="all">전체 그룹</option>{listGroups.map(group => <option key={group.id} value={group.id}>{group.label} · {group.members.length}</option>)}</select> : null}
             <HelpTooltip label="Point 그룹 도움말">경로 뒤 숫자는 그룹 번호가 아니라 검출 표본 수입니다. 검출 횟수가 같다는 이유로 묶지 않습니다. 유사 경로 그룹은 광원·중간 반사 위치와 경로 형태를 거리 기준으로 비교하며 시야각은 별도로 유지합니다. 경로가 없는 Point는 유사 경로 그룹에서 개별로 유지합니다. 그룹 제목을 누르면 모든 구성 Point를 함께 강조합니다. +로 펼쳐 개별 Point를 선택할 수 있습니다. Receiver 생성·검증·정밀해석은 개별 Point를 선택해 실행합니다. 그룹 보기는 원본 결과를 합치거나 삭제하지 않습니다.</HelpTooltip>
           </div>
-          <div className="flex flex-wrap items-center gap-1 text-xs"><span>묶음 거리 (mm)</span><NumberInput aria-label="Leak 묶음 거리 (mm)" className="h-7 w-16 rounded border border-border px-1" value={groupDistance} min={1} max={100} onValueChange={value => setGroupDistance(Math.max(1,Math.min(100,value)))} /><HelpTooltip label="Leak 묶음 도움말">근접한 관찰 위치와 비슷한 내부 경로 모양을 묶습니다. 중간 점의 작은 차이와 일직선 위 추가 점을 허용하며 다른 반사 경로는 구분합니다. 표시 목록만 합치고 해석 원본과 점은 유지합니다. 거리를 늘리면 가까운 다른 틈이 합쳐질 수 있으므로 대표 경로를 확인하세요. 되돌리기는 마지막 수동 묶음 전 상태를 복원합니다. 후보를 삭제하면 되돌리기 기록을 해제합니다.</HelpTooltip>
-            <Button size="sm" variant="outline" disabled={candidates.length < 2 || isRunning || validatingCandidateId !== null} onClick={() => {
+          <div className="flex flex-wrap items-center gap-1 text-xs"><span>묶음 거리 (mm)</span><NumberInput aria-label="Leak 묶음 거리 (mm)" className="h-7 w-16 rounded border border-border px-1" value={groupDistance} min={1} max={100} onValueChange={value => {
+            setGroupDistance(Math.max(1, Math.min(100, value)))
+            leakPreviewStore.setState({ groupDragSelection: null })
+          }} />
+            <Button size="sm" variant="outline" aria-pressed={groupDragSelection !== null}
+              disabled={candidates.length < 2 || isRunning || validatingCandidateId !== null}
+              onClick={() => {
+                if (groupDragSelection !== 'armed') leakPreviewStore.getState().setVisualizationVisible(true)
+                leakPreviewStore.setState({ groupDragSelection: groupDragSelection === 'armed' ? null : 'armed' })
+              }}>{groupDragSelection === 'armed' ? '드래그 취소' : '드래그 선택'}</Button>
+            {groupDragSelection !== null && groupDragSelection !== 'armed' && <span role="status">{groupDragSelection.length}개 후보 선택</span>}
+            {Array.isArray(groupDragSelection) && <Button size="sm" variant="ghost"
+              onClick={() => leakPreviewStore.setState({ groupDragSelection: null })}>선택 해제</Button>}
+            <HelpTooltip label="Leak 묶음 도움말">묶음 거리는 가까운 유사 경로를 찾는 데 사용합니다. 드래그 선택은 3D 뷰에서 박스에 들어온 검출점의 후보들을 하나로 묶습니다. 경로 묶기 버튼을 누르면 선택한 방식으로 반영됩니다.</HelpTooltip>
+            <Button size="sm" variant="outline" disabled={candidates.length < 2 || isRunning || validatingCandidateId !== null ||
+              groupDragSelection === 'armed' || (groupDragSelection !== null && groupDragSelection.length < 2)} onClick={() => {
               const state = leakPreviewStore.getState()
               if (!state.result) return
-              const grouped = groupObserverCandidates(state.points, state.candidates, groupDistance)
+              const selectedIds = Array.isArray(state.groupDragSelection)
+                ? new Set(state.groupDragSelection.filter(id => state.candidates.some(candidate => candidate.id === id))) : undefined
+              if (state.groupDragSelection === 'armed' || (selectedIds && selectedIds.size < 2)) return
+              const grouped = groupObserverCandidates(state.points, state.candidates, groupDistance, selectedIds)
               setGroupUndo(state)
               setDetection(state.result, grouped.points, grouped.candidates)
-              const selected = grouped.candidates.find(candidate => candidate.id === state.selectedCandidateId || candidate.sourceCandidateIds?.includes(state.selectedCandidateId ?? ''))
+              const selected = grouped.candidates.find(candidate => selectedIds
+                ? selectedIds.has(candidate.id)
+                : candidate.id === state.selectedCandidateId || candidate.sourceCandidateIds?.includes(state.selectedCandidateId ?? ''))
               if (selected) selectCandidate(selected.id, 'viewer')
               setCandidatePage(0)
               setMessage(`경로 묶기 · ${state.candidates.length} → ${grouped.candidates.length}개`)
-            }}>유사 경로 묶기</Button>
+            }}>{groupDragSelection === null ? '유사 경로 묶기' : '선택 경로 묶기'}</Button>
             <Button size="sm" variant="ghost" disabled={!groupUndo || isRunning || validatingCandidateId !== null} onClick={() => {
               if (groupUndo?.result && groupUndo.sceneToken === leakPreviewStore.getState().sceneToken) {
                 setDetection(groupUndo.result, groupUndo.points, groupUndo.candidates)
@@ -1283,10 +1312,10 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
                   Ray {index + 1} · {selection.angles.join('° / ')}° · {cell.representative_path?.length === 2 ? '직광' : '반사'}
                 </Button>)}
             </div> : null}
-          {selectedCandidateId && !selectedCandidate && pointViewMode !== 'all' ? <div role="status" className="text-xs">표시 각도에 검출 경로 없음</div> : null}
+          {precisionPreparationBlock ? <div role="status" className="text-xs">{precisionPreparationBlock}</div> : null}
           {selectedObservation && selectedCandidate ? <div role="status" className="text-xs">개별 관찰 표본 · {selectedCandidate?.representativePath?.length === 2 ? '직광' : '반사 경로'}</div> : null}
           <div className="grid grid-cols-2 gap-1.5">
-            <div className="flex items-center gap-1"><Button className="flex-1" size="sm" disabled={previewInputsChanged || !selectedCandidate || isRunning || validatingCandidateId !== null} onClick={() => { if (selectedCandidate) createRoi(selectedCandidate) }}>정밀해석 준비</Button><HelpTooltip label="정밀해석 준비 도움말">ROI는 검출 영역에 좌우·상하 30 mm 여유를 두고 저장된 경로를 포함합니다. CAD 전체를 추적하고 ROI로 발광면을 절단합니다. 총광속은 남은 발광면적에 비례해 해석 시 계산합니다. Receiver는 선택 후보의 같은 검사 각도에서 검출된 모든 관찰 셀을 감싸고 사방에 5 mm 여유를 두며, 수광면 전체 범위의 CAD에서 1 mm 띄워 생성합니다. Emitter의 Target Aim과 Receiver 크기는 정밀해석에서 편집할 수 있습니다.</HelpTooltip></div>
+            <div className="flex items-center gap-1"><Button className="flex-1" size="sm" disabled={precisionPreparationBlock !== null} onClick={() => { if (selectedCandidate) createRoi(selectedCandidate) }}>정밀해석 준비</Button><HelpTooltip label="정밀해석 준비 도움말">ROI는 검출 영역에 좌우·상하 30 mm 여유를 두고 저장된 경로를 포함합니다. CAD 전체를 추적하고 ROI로 발광면을 절단합니다. 총광속은 남은 발광면적에 비례해 해석 시 계산합니다. Receiver는 선택 후보의 같은 검사 각도에서 검출된 모든 관찰 셀을 감싸고 사방에 5 mm 여유를 두며, 수광면 전체 범위의 CAD에서 1 mm 띄워 생성합니다. Emitter의 Target Aim과 Receiver 크기는 정밀해석에서 편집할 수 있습니다.</HelpTooltip></div>
             <Button size="sm" variant="outline" disabled={!selectedCandidate?.observerEvidence || comparisonCaseCount < 2 || isRunning || !samePreviewSignature(runSignature, previewInputSignature)} onClick={() => setCaseComparison(true)}>Case 비교</Button>
             {selectedCandidate?.observerEvidence && selectedCandidate.representativePath && <div className="col-span-2 flex items-center gap-2 text-xs">
               <label className="flex items-center gap-1"><input type="checkbox" checked={pathGuidance} disabled={previewInputsChanged || isRunning} onChange={event => setPathGuidance(event.currentTarget.checked)} />경로 유도</label>

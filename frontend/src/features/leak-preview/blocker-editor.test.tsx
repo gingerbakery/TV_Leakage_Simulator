@@ -12,8 +12,17 @@ import { BlockerEditor } from './blocker-editor'
 import { leakPreviewStore, snapshotLeakPreviewProjectState } from './leak-preview-store'
 import { expandBlockerGroups } from './blocker-groups'
 import { createBlockGroup } from './blocker-groups'
+import { previewBlockerInputs, previewBlockersChanged, previewSignature } from './leak-preview-signature'
 
 afterEach(() => { cleanup(); workspaceStore.getState().actions.resetWorkspace(); leakPreviewStore.getState().clear() })
+
+it('detects a physical blocker change without invalidating paths when the blocker is hidden', () => {
+  const blocker = { ...createBlockGroup('Plug', 'ellipse'), regions: undefined }
+  const signature = previewSignature({ blockers: previewBlockerInputs([blocker]) })
+  expect(previewBlockersChanged(signature, [{ ...blocker, visible: false }])).toBe(false)
+  expect(previewBlockersChanged(signature, [{ ...blocker, depthMm: blocker.depthMm + 1 }])).toBe(true)
+  expect(previewBlockersChanged(signature, [])).toBe(true)
+})
 
 it('creates named groups for both modes, appends repeated drags, edits names and persists regions', () => {
   const scene = createSceneFixture()

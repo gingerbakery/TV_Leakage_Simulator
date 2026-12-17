@@ -1,4 +1,4 @@
-import { hideLocalForwardRois } from '@/features/viewer/leak-preview-roi'
+import { previewDisplayRois } from '@/features/viewer/leak-preview-roi'
 import {
   lazy,
   Suspense,
@@ -198,7 +198,7 @@ export function ViewerWorkspace({
     workspaceSelectors.componentColorOverrides,
   )
   const workspaceRoiScopes = useWorkspaceStore(workspaceSelectors.roiScopes)
-  const roiScopes = useMemo(() => showingLeakPreview ? hideLocalForwardRois(workspaceRoiScopes) : workspaceRoiScopes,
+  const roiScopes = useMemo(() => showingLeakPreview ? previewDisplayRois(workspaceRoiScopes) : workspaceRoiScopes,
     [showingLeakPreview, workspaceRoiScopes])
   const transformRules = useWorkspaceStore(workspaceSelectors.transformRules)
   const emitters = useWorkspaceStore(workspaceSelectors.emitters)

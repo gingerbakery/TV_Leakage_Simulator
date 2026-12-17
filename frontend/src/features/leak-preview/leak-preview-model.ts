@@ -1317,19 +1317,22 @@ function detectObserverCandidates(scene: ScenePayload, result: RayTraceResult, o
   return groupObserverCandidates(points, candidates, Math.max(3, Math.min(15, modelDepth / 18)))
 }
 
-export function groupObserverCandidates(points: LeakPreviewPoint[], candidates: LeakPreviewCandidate[], distance: number): LeakPreviewDetection {
-  const patterns = new Map(candidates.map(candidate => [candidate.id, leakPathPattern(candidate.representativePath, distance)]))
+export function groupObserverCandidates(points: LeakPreviewPoint[], candidates: LeakPreviewCandidate[], distance: number,
+  selectedIds?: ReadonlySet<string>): LeakPreviewDetection {
+  const patterns = new Map(selectedIds ? [] : candidates.map(candidate => [candidate.id, leakPathPattern(candidate.representativePath, distance)] as const))
   const groups: LeakPreviewCandidate[] = []
   const buckets = new Map<string, LeakPreviewCandidate[]>()
   const ids = new Map<string, string>()
   const openings = new Map<string, LeakPreviewCandidate>()
+  let selectedGroup: LeakPreviewCandidate | undefined
   for (const candidate of [...candidates].sort((a, b) => (b.peakLuminanceNit ?? b.sampledPathCount) - (a.peakLuminanceNit ?? a.sampledPathCount))) {
     const cell = candidate.center.map((x) => Math.floor(x / distance))
     const nearby: LeakPreviewCandidate[] = []
     for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
       nearby.push(...(buckets.get(`${cell[0]+x}:${cell[1]+y}:${cell[2]+z}`) ?? []))
     }
-    const target = (candidate.apertureId ? openings.get(candidate.apertureId) : undefined) ?? nearby.find((group) => {
+    const target = selectedIds ? (selectedIds.has(candidate.id) ? selectedGroup : undefined) :
+      (candidate.apertureId ? openings.get(candidate.apertureId) : undefined) ?? nearby.find((group) => {
       if (group.apertureId || candidate.apertureId) return Boolean(group.apertureId && group.apertureId === candidate.apertureId)
       if (Math.hypot(...subtract(group.center, candidate.center)) > distance) return false
       return similarLeakPathPatterns(patterns.get(group.id) ?? null, patterns.get(candidate.id) ?? null, distance)
@@ -1341,6 +1344,7 @@ export function groupObserverCandidates(points: LeakPreviewPoint[], candidates: 
           directCount: evidence.directCount, reflectedCount: evidence.reflectedCount }] } : {}) }
 
       groups.push(group)
+      if (selectedIds?.has(candidate.id)) selectedGroup = group
       if (group.apertureId) openings.set(group.apertureId, group)
       const key = cell.join(':')
       buckets.set(key, [...(buckets.get(key) ?? []), group])
