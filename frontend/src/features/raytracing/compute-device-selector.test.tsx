@@ -42,15 +42,15 @@ describe('compute device selector', () => {
     const gpuButton = screen.getByRole('button', { name: 'NVIDIA GPU로 연산' })
     expect(cpuButton.getAttribute('aria-pressed')).toBe('true')
     expect(gpuButton.getAttribute('aria-pressed')).toBe('false')
-    expect(cpuButton.className).toContain('h-12')
-    expect(gpuButton.className).toContain('h-12')
+    expect(cpuButton.className).toContain('h-8')
+    expect(gpuButton.className).toContain('h-8')
     expect(
       screen.getByRole('group', { name: '연산 장치 선택' }).className,
     ).toContain(
-      'grid-cols-[repeat(auto-fit,minmax(min(8.25rem,100%),1fr))]',
+      'grid-cols-2',
     )
     const cpuStatus = screen.getByTestId('compute-device-status')
-    expect(cpuStatus.className).toContain('h-14')
+    expect(cpuStatus.className).toContain('h-8')
     expect(cpuStatus.textContent).toContain('CPU 선택됨 · 호환 모드')
 
     rerender(
@@ -73,17 +73,15 @@ describe('compute device selector', () => {
     expect(gpuButton.getAttribute('aria-pressed')).toBe('true')
     const gpuStatus = screen.getByTestId('compute-device-status')
     for (const fixedLayoutClass of [
-      'h-14',
+      'h-8',
       'px-2.5',
       'py-1.5',
-      'grid-rows-2',
     ]) {
       expect(cpuStatus.className).toContain(fixedLayoutClass)
       expect(gpuStatus.className).toContain(fixedLayoutClass)
     }
     const statusText = screen.getByText('NVIDIA GeForce RTX 3070')
-    expect(statusText.className).toContain('row-start-2')
-    expect(statusText.className).toContain('col-end-4')
+    expect(gpuStatus.className).not.toContain('grid-rows-2')
     expect(statusText.getAttribute('data-status-detail')).toBe('device-name')
     expect(screen.getByLabelText('Selected compute device').textContent).toContain(
       '준비 완료 · NVIDIA GeForce RTX 3070',

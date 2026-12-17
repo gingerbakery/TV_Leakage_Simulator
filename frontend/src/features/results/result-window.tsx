@@ -46,6 +46,7 @@ import {
 import {
   formatReceiverCoordinate,
   initialReceiverHeatmapViewport,
+  customReceiverLuminanceRange,
   receiverAxisTicksForRange,
   receiverHeatmapColor,
   receiverConeLuminanceMultiplier,
@@ -1454,10 +1455,7 @@ function ReceiverHeatmap({
     const values = displayMode === 'error' && errorValues.length > 0
       ? errorValues
       : luminanceValues
-    const luminanceSpan = Math.max(
-      displayedLuminanceScale.maxNit - displayedLuminanceScale.minNit,
-      1e-12,
-    )
+    const luminanceSpan = displayedLuminanceScale.maxNit - displayedLuminanceScale.minNit
     const image = context.createImageData(columns, rows)
     for (let index = 0; index < columns * rows; index += 1) {
       const normalized = displayMode === 'error'
@@ -1722,10 +1720,10 @@ function ReceiverHeatmap({
                 Min
                 <input
                   aria-label="Custom luminance scale minimum"
-                  className="h-6 w-16 rounded border border-border bg-background px-1.5 font-mono text-foreground"
+                  className="h-6 w-24 rounded border border-border bg-background px-1.5 font-mono text-foreground"
                   type="number"
                   min={0}
-                  step={0.1}
+                  step="any"
                   value={customScaleMinNit}
                   onChange={(event) =>
                     onCustomScaleMinNitChange(
@@ -1738,14 +1736,14 @@ function ReceiverHeatmap({
                 Max
                 <input
                   aria-label="Custom luminance scale maximum"
-                  className="h-6 w-16 rounded border border-border bg-background px-1.5 font-mono text-foreground"
+                  className="h-6 w-24 rounded border border-border bg-background px-1.5 font-mono text-foreground"
                   type="number"
-                  min={0.001}
-                  step={0.1}
+                  min={0}
+                  step="any"
                   value={customScaleMaxNit}
                   onChange={(event) =>
                     onCustomScaleMaxNitChange(
-                      Math.max(0.001, numeric(event.currentTarget.value)),
+                      Math.max(0, numeric(event.currentTarget.value)),
                     )
                   }
                 />
@@ -2339,10 +2337,7 @@ function ReceiverProfileChart({
 }) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   const peak = Math.max(...values, 0)
-  const scaleSpan = Math.max(
-    luminanceScale.maxNit - luminanceScale.minNit,
-    1e-12,
-  )
+  const scaleSpan = luminanceScale.maxNit - luminanceScale.minNit
   const points = values
     .map((value, index) => {
       const position = values.length <= 1 ? 0 : (index / (values.length - 1)) * 100
@@ -3654,17 +3649,11 @@ export function RayTraceResultWindow({
                     ),
                   ),
                 )
-                const safeCustomMinNit = Math.max(0, customScaleMinNit)
-                const safeCustomMaxNit = Math.max(
-                  safeCustomMinNit + 1e-6,
-                  customScaleMaxNit,
-                )
                 const luminanceScale: LuminanceDisplayScale =
                   luminanceScaleMode === 'customize'
                     ? {
                         mode: luminanceScaleMode,
-                        minNit: safeCustomMinNit,
-                        maxNit: safeCustomMaxNit,
+                        ...customReceiverLuminanceRange(customScaleMinNit, customScaleMaxNit),
                       }
                     : luminanceScaleMode === 'compare'
                       ? {

@@ -380,6 +380,8 @@ describe('Step 07·08 feature editors', () => {
       </AppProviders>,
     )
 
+    expect(screen.queryByRole('button', { name: '좌표로 ROI 추가' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '좌표 생성 펼치기' }))
     fireEvent.change(screen.getByLabelText('ROI 이름'), {
       target: { value: 'rear-point' },
     })
@@ -466,6 +468,8 @@ describe('Step 07·08 feature editors', () => {
       </AppProviders>,
     )
 
+    expect(screen.queryByRole('button', { name: 'ROI 1-1 ROI 좌표 복사' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'ROI 1-1 좌표 (mm) 펼치기' }))
     expect(screen.getByLabelText('ROI 1-1 X1')).toHaveProperty(
       'value',
       '-12.346',
@@ -496,6 +500,7 @@ describe('Step 07·08 feature editors', () => {
       </AppProviders>,
     )
 
+    fireEvent.click(screen.getByRole('button', { name: '좌표 생성 펼치기' }))
     await act(async () => {
       fireEvent.click(
         screen.getByRole('button', { name: 'ROI 좌표 붙여넣기' }),
@@ -523,7 +528,7 @@ describe('Step 07·08 feature editors', () => {
       name: '박스 드래그 도움말',
     })
     expect(
-      screen.getByRole('button', { name: 'ROI List 도움말' }),
+      screen.getByRole('button', { name: 'ROI 목록 도움말' }),
     ).not.toBeNull()
     expect(
       screen.queryByText(/보이는 컴포넌트만 대상으로/),

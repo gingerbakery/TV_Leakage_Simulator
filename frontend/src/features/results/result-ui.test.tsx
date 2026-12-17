@@ -31,6 +31,20 @@ afterEach(() => {
 })
 
 describe('Step 11 result UI', () => {
+  it('uses a customized nit range below the former heatmap and profile limits', () => {
+    const result = createRayTraceResultFixture()
+    render(<RayTraceResultWindow open result={result} activeCaseId="case-1" onOpenChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Receiver' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Customize' }))
+    const minimum = screen.getByRole('spinbutton', { name: 'Custom luminance scale minimum' })
+    const maximum = screen.getByRole('spinbutton', { name: 'Custom luminance scale maximum' })
+    fireEvent.change(minimum, { target: { value: '0.0000000000002' } })
+    fireEvent.change(maximum, { target: { value: '0.0000000000005' } })
+    expect(maximum).toHaveProperty('valueAsNumber', 5e-13)
+    expect(screen.getAllByText('5.000e-13 nit').length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Scale 2\.000e-13–\s*5\.000e-13 nit/)).toHaveLength(2)
+  })
+
   it('hides a saved Receiver heatmap while its current Receiver is disabled', () => {
     const result = createRayTraceResultFixture()
     const props = { open: true, result, activeCaseId: 'case-1', onOpenChange: vi.fn() }

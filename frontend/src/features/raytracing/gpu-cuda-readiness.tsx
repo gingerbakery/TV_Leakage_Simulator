@@ -48,13 +48,11 @@ interface GpuCudaReadinessProps {
 }
 
 const readinessRowClassName =
-  'grid h-14 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-2 items-center gap-x-2 rounded-lg border px-2.5 py-1.5 text-xs'
+  'grid h-8 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg border px-2.5 py-1.5 text-xs'
 const readinessPrimaryClassName =
   'col-start-2 row-start-1 min-w-0 truncate font-semibold leading-4'
-const readinessDetailClassName =
-  'col-start-2 col-end-4 row-start-2 min-w-0 truncate leading-4'
 const readinessActionsClassName =
-  'col-start-3 row-start-1 flex h-6 w-14 items-center justify-end gap-1'
+  'col-start-3 row-start-1 flex h-6 items-center justify-end gap-1'
 
 function GpuTechnicalDetails({
   status,
@@ -119,14 +117,10 @@ export function GpuCudaReadiness({
         data-testid="compute-device-status"
         className={`${readinessRowClassName} border-primary/25 bg-background/70`}
       >
-        <LoaderCircle className="row-span-2 size-4 animate-spin self-center text-primary" aria-hidden="true" />
+        <LoaderCircle className="size-4 animate-spin self-center text-primary" aria-hidden="true" />
         <span className={readinessPrimaryClassName}>
           GPU 준비 상태 확인 중
         </span>
-        <span className={readinessDetailClassName}>
-          실행 가능 여부를 점검합니다.
-        </span>
-        <span className={readinessActionsClassName} aria-hidden="true" />
       </div>
     )
   }
@@ -139,11 +133,10 @@ export function GpuCudaReadiness({
         data-testid="compute-device-status"
         className={`${readinessRowClassName} border-destructive/35 bg-destructive/8 text-destructive`}
       >
-        <CircleAlert className="row-span-2 size-4 self-center" aria-hidden="true" />
+        <CircleAlert className="size-4 self-center" aria-hidden="true" />
         <span className={readinessPrimaryClassName}>
-          {'GPU 사용 불가 · '}
+          GPU 사용 불가 · <span>상태 확인 실패</span>
         </span>
-        <span className={readinessDetailClassName}>상태 확인 실패</span>
         <span className={readinessActionsClassName}>
           <Button size="icon-xs" variant="ghost" aria-label="GPU 준비 상태 다시 확인" onClick={onRetry}>
             <RefreshCw aria-hidden="true" />
@@ -171,18 +164,12 @@ export function GpuCudaReadiness({
         data-testid="compute-device-status"
         className={`${readinessRowClassName} border-orange-400/45 bg-orange-500/8 text-orange-700 dark:text-orange-300`}
       >
-        <TriangleAlert className="row-span-2 size-4 self-center" aria-hidden="true" />
+        <TriangleAlert className="size-4 self-center" aria-hidden="true" />
         <span
           className={readinessPrimaryClassName}
           title={`GPU 사용 불가 · ${gpuCudaReasonLabel(unavailableReason)}`}
         >
-          {'GPU 사용 불가 · '}
-        </span>
-        <span
-          className={readinessDetailClassName}
-          title={gpuCudaReasonLabel(unavailableReason)}
-        >
-          {gpuCudaReasonLabel(unavailableReason)}
+          GPU 사용 불가 · {gpuCudaReasonLabel(unavailableReason)}
         </span>
         <span className={readinessActionsClassName}>
           <GpuTechnicalDetails
@@ -205,19 +192,12 @@ export function GpuCudaReadiness({
       data-testid="compute-device-status"
       className={`${readinessRowClassName} border-emerald-500/35 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300`}
     >
-      <CheckCircle2 className="row-span-2 size-4 self-center" aria-hidden="true" />
+      <CheckCircle2 className="size-4 self-center" aria-hidden="true" />
       <span
         className={readinessPrimaryClassName}
         title={`준비 완료 · ${status.device_name ?? 'NVIDIA GPU'}`}
       >
-        {'준비 완료 · '}
-      </span>
-      <span
-        className={readinessDetailClassName}
-        data-status-detail="device-name"
-        title={status.device_name ?? 'NVIDIA GPU'}
-      >
-        {status.device_name ?? 'NVIDIA GPU'}
+        준비 완료 · <span data-status-detail="device-name">{status.device_name ?? 'NVIDIA GPU'}</span>
       </span>
       <span className={readinessActionsClassName}>
         <GpuTechnicalDetails status={status} />
@@ -243,13 +223,11 @@ export function CpuReadiness() {
       data-testid="compute-device-status"
       className={`${readinessRowClassName} border-border bg-background/70 text-muted-foreground`}
     >
-      <Cpu className="row-span-2 size-4 self-center" aria-hidden="true" />
+      <Cpu className="size-4 self-center" aria-hidden="true" />
       <span className={readinessPrimaryClassName}>
         <strong className="text-foreground">CPU 선택됨</strong>
-        {' · '}
+        {' · 호환 모드'}
       </span>
-      <span className={readinessDetailClassName}>호환 모드</span>
-      <span className={readinessActionsClassName} aria-hidden="true" />
     </div>
   )
 }

@@ -6,7 +6,6 @@ import {
   ClipboardPaste,
   Copy,
   Crosshair,
-  MapPin,
   Pencil,
   Trash2,
 } from 'lucide-react'
@@ -153,7 +152,7 @@ export function RoiSelectionPanel({
         roiPointTransform,
       ),
     })
-    setCoordinateResult('좌표 범위를 ROI List에 추가했습니다.')
+    setCoordinateResult('좌표 범위를 ROI 목록에 추가했습니다.')
     setCoordinate1({ x: 0, y: 0, z: 0 })
     setCoordinate2({ x: 0, y: 0, z: 0 })
   }
@@ -226,30 +225,14 @@ export function RoiSelectionPanel({
   }
 
   return (
-    <div className="space-y-4">
-      <div className="space-y-2">
-        <div className="flex items-center gap-1.5">
-          <label
-            htmlFor="roi-scope-label"
-            className="text-xs font-medium text-muted-foreground"
-          >
-            ROI 이름
-          </label>
-          <HelpTooltip label="ROI 이름 도움말">
-            이 ROI에 부여할 이름입니다. 비워두면 자동으로 번호가
-            매겨집니다.
-          </HelpTooltip>
-        </div>
-        <input
-          id="roi-scope-label"
-          value={roiDraftLabel}
-          placeholder="예: bottom-corner"
-          className="h-9 w-full rounded-lg border border-border bg-background/60 px-3 text-xs outline-none transition focus:border-primary/60 focus:ring-2 focus:ring-primary/15"
-          onChange={(event) =>
-            actions.setRoiDraftLabel(event.currentTarget.value)
-          }
-        />
-      </div>
+    <div className="space-y-3">
+      <input
+        aria-label="ROI 이름"
+        value={roiDraftLabel}
+        placeholder="ROI 이름"
+        className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/20"
+        onChange={event => actions.setRoiDraftLabel(event.currentTarget.value)}
+      />
 
       <div className="rounded-xl border border-blue-200 bg-blue-50/65 p-3 dark:border-blue-800/65 dark:bg-blue-950/28">
         <div className="flex items-center gap-2">
@@ -280,12 +263,8 @@ export function RoiSelectionPanel({
         </Button>
       </div>
 
-      <div className="rounded-xl border border-blue-200 bg-blue-50/65 p-3 dark:border-blue-800/65 dark:bg-blue-950/28">
-        <div className="flex items-center gap-2">
-          <MapPin className="size-4 text-primary" />
-          <div className="text-sm font-semibold">좌표로 ROI 추가</div>
-        </div>
-        <div className="mt-3 space-y-2.5">
+      <CollapsibleSection title="좌표 생성" defaultOpen={false}>
+        <div className="space-y-3">
           {[
             {
               label: '(X1, Y1, Z1)',
@@ -358,22 +337,11 @@ export function RoiSelectionPanel({
             {coordinateResult}
           </p>
         ) : null}
-      </div>
+      </CollapsibleSection>
 
-      <CollapsibleSection title="ROI 목록" count={roiScopes.length} defaultOpen={roiScopes.length <= 6}><section aria-labelledby="roi-list-title">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1">
-            <div
-              id="roi-list-title"
-              className="text-sm font-semibold"
-            >
-              ROI List
-            </div>
-            <HelpTooltip label="ROI List 도움말">
-              체크박스를 바꾸면 Viewer 격리 표시와 다음 해석에 적용할 ROI가 바뀝니다.
-              이미 실행한 해석의 결과와 선택한 Ray는 유지됩니다.
-            </HelpTooltip>
-          </div>
+      <CollapsibleSection title="ROI 목록" count={roiScopes.length} defaultOpen={roiScopes.length <= 6}
+        help={<HelpTooltip label="ROI 목록 도움말">체크박스를 바꾸면 Viewer 격리 표시와 다음 해석에 적용할 ROI가 바뀝니다. 좌표는 각 항목에서 펼쳐 확인합니다.</HelpTooltip>}>
+        <div className="flex justify-end">
           {roiScopes.length > 0 ? (
             <Button
               type="button"
@@ -464,15 +432,12 @@ export function RoiSelectionPanel({
                     </Button>
                   </div>
                   {boxCoordinates ? (
-                    <div className="mt-2 rounded-md border border-primary/15 bg-background/55 p-2">
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1 text-xs font-semibold text-foreground">
-                          ROI 좌표 (mm){scope.clipBox?.zUnbounded ? ' · Z ±∞' : ''}
-                          <HelpTooltip label={`${scope.scopeId} ROI 좌표 수정 도움말`}>
-                            수정 후 적용하면 포함 면과 Viewer 표시를 다시 계산합니다. 평면 ROI의 깊이 방향은 제한하지 않으며, 자동 생성 ROI의 Z ±∞ 설정과 관찰 각도는 유지합니다. 취소하면 기존 좌표가 유지됩니다.
-                          </HelpTooltip>
-                        </span>
-                        <div className="flex items-center gap-1">
+                    <div className="mt-2">
+                      <CollapsibleSection title={`${scope.scopeId} 좌표 (mm)${scope.clipBox?.zUnbounded ? ' · Z ±∞' : ''}`} defaultOpen={false}
+                        help={<HelpTooltip label={`${scope.scopeId} ROI 좌표 수정 도움말`}>
+                          수정 후 적용하면 포함 면과 Viewer 표시를 다시 계산합니다. 평면 ROI의 깊이 방향은 제한하지 않으며, 자동 생성 ROI의 Z ±∞ 설정과 관찰 각도는 유지합니다.
+                        </HelpTooltip>}>
+                        <div className="flex justify-end gap-1">
                           {!editing ? (
                             <Button type="button" size="sm" variant="ghost"
                               className="h-6 gap-1 px-1.5 text-xs"
@@ -505,7 +470,6 @@ export function RoiSelectionPanel({
                           {copiedScopeId === scope.id ? '복사됨' : '복사'}
                         </Button>
                         </div>
-                      </div>
                       <div className="space-y-1.5 text-xs">
                         {[
                           {
@@ -567,6 +531,7 @@ export function RoiSelectionPanel({
                           <Button type="button" size="sm" className="h-7 text-xs" aria-label={`${scope.scopeId} 좌표 적용`} onClick={applyCoordinateEdit}>적용</Button>
                         </div>
                       </div> : null}
+                      </CollapsibleSection>
                     </div>
                   ) : null}
                 </article>
@@ -574,7 +539,7 @@ export function RoiSelectionPanel({
             })
           )}
         </div>
-      </section></CollapsibleSection>
+      </CollapsibleSection>
 
     </div>
   )

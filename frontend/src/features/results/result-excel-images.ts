@@ -1,6 +1,7 @@
 import type { RayTraceResult, ReceiverSpec } from '@/api'
 import type { ExcelSheetDefinition } from '@/lib/xlsx-export'
 import {
+  customReceiverLuminanceRange,
   receiverConeLuminanceMultiplier,
   receiverHeatmapColor,
 } from './receiver-heatmap'
@@ -111,10 +112,13 @@ export function resultExcelImageSheets(cases: ExportCase[], options: ImageOption
         receiver.acceptance_angle_deg,
       )
       const conePeak = peak * coneMultiplier
-      const minNit = options.mode === 'customize' ? Math.max(0, options.minNit) : 0
-      const maxNit = options.mode === 'customize' ? Math.max(minNit + 1e-6, options.maxNit)
-        : options.mode === 'compare' ? Math.max(peak, 1e-6, ...cases.map((candidate) =>
-          options.correspondingPeak?.(candidate.result, receiver) ?? 0)) : Math.max(peak, 1e-6)
+      const { minNit, maxNit } = options.mode === 'customize'
+        ? customReceiverLuminanceRange(options.minNit, options.maxNit)
+        : {
+            minNit: 0,
+            maxNit: options.mode === 'compare' ? Math.max(peak, 1e-6, ...cases.map((candidate) =>
+              options.correspondingPeak?.(candidate.result, receiver) ?? 0)) : Math.max(peak, 1e-6),
+          }
       for (const colorMode of ['color', 'mono'] as const) {
         const canvas = document.createElement('canvas')
         canvas.width = 1600

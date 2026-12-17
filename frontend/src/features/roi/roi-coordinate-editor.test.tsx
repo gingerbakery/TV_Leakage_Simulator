@@ -26,6 +26,7 @@ function setup(unbounded: boolean) {
   })
   render(<AppProviders><RoiSelectionPanel scene={scene} /></AppProviders>)
   const original = structuredClone(workspaceStore.getState().roiScopes[0])
+  fireEvent.click(screen.getByRole('button', { name: /^Preview ROI 좌표 .* 펼치기$/ }))
   fireEvent.click(screen.getByRole('button', { name: 'Preview ROI ROI 좌표 수정' }))
   return original
 }

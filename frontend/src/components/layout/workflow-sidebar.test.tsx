@@ -47,6 +47,7 @@ it('opens Preview for a viewer pick after navigating away or collapsing the acti
   expect(screen.getAllByRole('button', { name: /^Step \d\d / }).map(button => button.getAttribute('aria-label'))).toEqual([
     'Step 01 Model Import', 'Step 02 Components', 'Step 03 Preview', 'Step 04 Ray Tracing', 'Step 05 Result',
   ])
+  fireEvent.click(screen.getByRole('button', { name: '대표 Ray 선택 펼치기' }))
   fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
   expect(screen.getByRole('button', { name: 'Step 04 Ray Tracing' }).getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByRole('button', { name: 'ROI · 활성 1개 접기' }).getAttribute('aria-expanded')).toBe('true')

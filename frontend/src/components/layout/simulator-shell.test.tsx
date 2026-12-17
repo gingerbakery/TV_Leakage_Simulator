@@ -132,6 +132,7 @@ describe('SimulatorShell', () => {
     renderShell()
     fireEvent.click(screen.getByRole('button', { name: 'Step 03 Preview' }))
     expect(leakPreviewStore.getState().result).toEqual(saved.result)
+    fireEvent.click(screen.getByRole('button', { name: '대표 Ray 선택 펼치기' }))
     fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
     await waitFor(() => expect(workspaceStore.getState().receivers.length).toBeGreaterThan(0))
     if (diagnostics) {

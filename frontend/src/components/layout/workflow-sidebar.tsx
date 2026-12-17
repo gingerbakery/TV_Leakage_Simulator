@@ -32,7 +32,6 @@ import {
   type ViewerCameraFrame,
 } from '@/features/raytracing'
 import { ResultPanel } from '@/features/results'
-import { RoiSelectionPanel } from '@/features/roi'
 import { TransformRulePanel } from '@/features/transforms'
 import {
   Accordion,
@@ -95,6 +94,7 @@ interface WorkflowSidebarProps {
   receiverViewSweepRunning?: boolean
   onRayObjectEditRequestHandled?(): void
   onOpenRayTraceResult(): void
+  onSaveProject?(): void
   onOpenReceiverViewReport?(): void
   onOpenLtValidation?(): void
   onEditMaterial(request: ComponentEditorRequest): void
@@ -249,6 +249,7 @@ function WorkflowSectionHeader({
 
 export function WorkflowSidebar({
   activeSection,
+  onSaveProject,
   onActiveSectionChange,
   isWide,
   onToggleWidth,
@@ -290,7 +291,6 @@ export function WorkflowSidebar({
     setExpandedSection(activeSection)
   }, [activeSection])
   const [previewDiagnosticsTarget, setPreviewDiagnosticsTarget] = useState<HTMLDivElement | null>(null)
-  const roiScopes = useWorkspaceStore(workspaceSelectors.roiScopes)
   const actions = useWorkspaceStore(workspaceSelectors.actions)
   useEffect(() => {
     if (expandedSection !== 'ray-tracing') return
@@ -335,6 +335,7 @@ export function WorkflowSidebar({
       return (
         <LeakPreviewPanel
           scene={scene}
+          onSaveProject={onSaveProject}
           diagnosticsTarget={previewDiagnosticsTarget}
           onOpenPrecision={() => {
             setExpandedSection('ray-tracing')
@@ -421,29 +422,20 @@ export function WorkflowSidebar({
 
     if (sectionId === 'ray-tracing') {
       return (
-        <div className="space-y-2">
-          <CollapsibleSection
-            title={`ROI · 활성 ${roiScopes.filter((scope) => scope.active).length}개`}
-            defaultOpen={roiScopes.some((scope) => scope.active)}
-            onOpenChange={(open) => { if (!open) actions.setRoiBoxSelectionArmed(false) }}
-          >
-            <RoiSelectionPanel scene={scene} />
-          </CollapsibleSection>
-          <RayTracingPanel
-            scene={scene}
-            cameraFrame={cameraFrame}
-            editRequest={rayObjectEditRequest}
-            autoConvergenceCancelToken={autoConvergenceCancelToken}
-            batchRayTracingRunning={batchRayTracingRunning}
-            batchRayTracingProgress={batchRayTracingProgress}
-            onOpenBatchRayTracing={onOpenBatchRayTracing}
-            onRunReceiverViewSweep={onRunReceiverViewSweep}
-            onOpenReceiverViewSweep={onOpenReceiverViewSweep}
-            receiverViewSweepRunning={receiverViewSweepRunning}
-            onEditRequestHandled={onRayObjectEditRequestHandled}
-            previewDiagnosticsRef={setPreviewDiagnosticsTarget}
-          />
-        </div>
+        <RayTracingPanel
+          scene={scene}
+          cameraFrame={cameraFrame}
+          editRequest={rayObjectEditRequest}
+          autoConvergenceCancelToken={autoConvergenceCancelToken}
+          batchRayTracingRunning={batchRayTracingRunning}
+          batchRayTracingProgress={batchRayTracingProgress}
+          onOpenBatchRayTracing={onOpenBatchRayTracing}
+          onRunReceiverViewSweep={onRunReceiverViewSweep}
+          onOpenReceiverViewSweep={onOpenReceiverViewSweep}
+          receiverViewSweepRunning={receiverViewSweepRunning}
+          onEditRequestHandled={onRayObjectEditRequestHandled}
+          previewDiagnosticsRef={setPreviewDiagnosticsTarget}
+        />
       )
     }
 

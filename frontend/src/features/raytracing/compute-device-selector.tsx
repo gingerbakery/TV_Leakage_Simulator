@@ -20,11 +20,11 @@ interface ComputeDeviceSelectorProps {
 }
 
 const deviceButtonClassName =
-  'h-12 min-w-0 w-full gap-2 text-sm font-semibold shadow-none'
+  'h-8 min-w-0 w-full gap-1.5 px-1 text-xs font-semibold shadow-none'
 
 /**
  * The primary compute choice stays structurally identical while its value
- * changes. Readiness details render in the fixed-height row below so switching
+ * changes. Readiness details render in the single row below so switching
  * CPU/GPU never replaces the surrounding Ray Tracing controls.
  */
 export function ComputeDeviceSelector({
@@ -39,12 +39,12 @@ export function ComputeDeviceSelector({
   return (
     <section
       aria-labelledby="compute-device-title"
-      className="min-w-0 space-y-2.5 rounded-xl border border-primary/20 bg-primary/5 p-3"
+      className="min-w-0 space-y-2 rounded-lg border border-border p-2"
     >
       <div className="flex min-w-0 items-center gap-1.5">
         <h3
           id="compute-device-title"
-          className="min-w-0 flex-1 text-sm font-semibold tracking-wide text-foreground"
+          className="min-w-0 flex-1 text-sm font-semibold text-foreground"
         >
           연산 장치
         </h3>
@@ -54,7 +54,7 @@ export function ComputeDeviceSelector({
       <div
         role="group"
         aria-label="연산 장치 선택"
-        className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(8.25rem,100%),1fr))] gap-2"
+        className="@container grid min-w-0 grid-cols-2 gap-1.5"
       >
         <Button
           type="button"
@@ -68,7 +68,7 @@ export function ComputeDeviceSelector({
           disabled={disabled}
           onClick={() => onChange('cpu')}
         >
-          <Cpu className="size-4" aria-hidden="true" />
+          <Cpu className="hidden size-4 @min-[16rem]:block" aria-hidden="true" />
           <span className="truncate">CPU</span>
         </Button>
         <Button
@@ -83,7 +83,7 @@ export function ComputeDeviceSelector({
           disabled={disabled}
           onClick={() => onChange('gpu_cuda')}
         >
-          <Monitor className="size-4" aria-hidden="true" />
+          <Monitor className="hidden size-4 @min-[16rem]:block" aria-hidden="true" />
           <span className="truncate">NVIDIA GPU</span>
         </Button>
       </div>

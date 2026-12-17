@@ -3,6 +3,14 @@ import type { ReceiverGrid } from '@/api'
 const maximumPlotWidthPx = 684
 const maximumPlotHeightPx = 576
 
+export function customReceiverLuminanceRange(minimum: number, maximum: number) {
+  const minNit = Number.isFinite(minimum) ? Math.max(0, minimum) : 0
+  if (Number.isFinite(maximum) && maximum > minNit) return { minNit, maxNit: maximum }
+
+  const next = minNit + Math.max(Number.MIN_VALUE, minNit * Number.EPSILON)
+  return Number.isFinite(next) ? { minNit, maxNit: next } : { minNit: 0, maxNit: minNit }
+}
+
 export interface ReceiverHeatmapLayout {
   aspectRatio: number
   heightMm: number

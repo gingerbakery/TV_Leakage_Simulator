@@ -10,10 +10,12 @@ export function ComputeExecutionStatus({
   configuredBackend,
   performance,
   samplingScope = 'primary',
+  compact = false,
 }: {
   configuredBackend: ComputeBackend
   performance: Record<string, unknown>
   samplingScope?: 'primary' | 'observer'
+  compact?: boolean
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const detailsId = useId()
@@ -37,7 +39,7 @@ export function ComputeExecutionStatus({
       aria-label="Compute execution status"
       role={warning ? 'alert' : 'status'}
       className={
-        active
+        compact ? 'text-xs' : active
           ? 'rounded-lg border border-emerald-500/40 bg-emerald-500/8 p-3'
           : warning
             ? 'rounded-lg border border-orange-400/50 bg-orange-500/8 p-3'
@@ -56,13 +58,13 @@ export function ComputeExecutionStatus({
           className={active ? 'size-5 shrink-0 text-emerald-600' : warning ? 'size-5 shrink-0 text-orange-600' : 'size-5 shrink-0 text-primary'}
           aria-hidden="true"
         />
-        <span className="min-w-0 flex-1 font-semibold">Compute device · {summary.title}</span>
+        <span className="min-w-0 flex-1 font-semibold">Compute device{compact ? (observer ? ' · 관찰' : ' · 광원 추적') : ''} · {summary.title}</span>
         <ChevronDown
           className={`size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none ${detailsOpen ? 'rotate-180' : ''}`}
           aria-hidden="true"
         />
       </button>
-      {receiverEvidence.filter((item) => !item.path_valid || item.forward_hit_count === 0).map((item) => <div key={item.receiver_id} role="status" className="mt-2 flex items-center gap-1 text-xs text-orange-800 dark:text-orange-200">{item.receiver_id} · {item.path_valid ? '대표 경로 유효 · 순방향 0 Ray' : '대표 경로·Receiver 조건 불일치'}<HelpTooltip label={`${item.receiver_id} 역추적 검증 도움말`}>{item.diagnosis} · 실제 형상·광원 방향·반사 지원·최대 반사·Receiver 위치·방향·Acceptance·ROI를 대표 경로로 검사합니다. 유효한 한 경로가 있다는 사실은 무작위 순방향 추적의 검출 횟수나 같은 광량을 보장하지 않습니다. 에너지 컷오프 {item.forward_energy_cutoff_count ?? 0}회. 역추적 휘도 추정은 결정적 에너지 컷오프를 사용하지 않습니다. 검증 경로를 Ray hit나 광량에 더하지 않습니다.</HelpTooltip></div>)}
+      {(!compact || detailsOpen) && receiverEvidence.filter((item) => !item.path_valid || item.forward_hit_count === 0).map((item) => <div key={item.receiver_id} role="status" className="mt-2 flex items-center gap-1 text-xs text-orange-800 dark:text-orange-200">{item.receiver_id} · {item.path_valid ? '대표 경로 유효 · 순방향 0 Ray' : '대표 경로·Receiver 조건 불일치'}<HelpTooltip label={`${item.receiver_id} 역추적 검증 도움말`}>{item.diagnosis} · 실제 형상·광원 방향·반사 지원·최대 반사·Receiver 위치·방향·Acceptance·ROI를 대표 경로로 검사합니다. 유효한 한 경로가 있다는 사실은 무작위 순방향 추적의 검출 횟수나 같은 광량을 보장하지 않습니다. 에너지 컷오프 {item.forward_energy_cutoff_count ?? 0}회. 역추적 휘도 추정은 결정적 에너지 컷오프를 사용하지 않습니다. 검증 경로를 Ray hit나 광량에 더하지 않습니다.</HelpTooltip></div>)}
       <div id={detailsId} hidden={!detailsOpen} role="region" aria-label="연산 장치 상세 정보">
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
           {typeof performance.api_preparation_sec === 'number' && Number.isFinite(performance.api_preparation_sec) ? <Badge variant="outline">{performance.api_geometry_cache_hit ? '형상·BVH 재사용' : '형상·BVH 준비'} · 준비 {performance.api_preparation_sec.toFixed(2)} s</Badge> : null}

@@ -56,9 +56,9 @@ describe('GPU CUDA readiness', () => {
     expect(screen.queryByText('Strict FP64')).toBeNull()
     expect(screen.getByRole('button', { name: 'GPU 상세 정보' })).not.toBeNull()
     expect(screen.getByTestId('compute-device-status').className).toContain(
-      'h-14',
+      'h-8',
     )
-    expect(screen.getByTestId('compute-device-status').className).toContain(
+    expect(screen.getByTestId('compute-device-status').className).not.toContain(
       'grid-rows-2',
     )
     expect(

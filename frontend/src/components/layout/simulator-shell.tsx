@@ -1416,6 +1416,7 @@ export function SimulatorShell() {
         }
       >
         <WorkflowSidebar
+          onSaveProject={handleSaveProject}
           activeSection={activeSection}
           onActiveSectionChange={setActiveSection}
           isWide={

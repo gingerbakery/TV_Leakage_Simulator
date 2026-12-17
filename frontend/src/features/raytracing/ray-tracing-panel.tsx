@@ -1,3 +1,4 @@
+import { RoiSelectionPanel } from '@/features/roi'
 import { CollapsibleSection } from '@/components/common/collapsible-section'
 import { createViewAngleReceiver, defaultReceiverView, receiverViewDirections, receiverViewAnglePairs } from './receiver-view'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -117,8 +118,7 @@ const currentViewDefaultDistanceMm = 30
 
 const inputClassName =
   'h-8 w-full rounded-lg border border-input bg-background px-2.5 text-base outline-none focus:border-primary focus:ring-2 focus:ring-primary/20'
-const fieldLabelClassName = 'space-y-1 text-sm font-medium'
-const runOptionFieldClassName = `grid content-start ${fieldLabelClassName}`
+const fieldLabelClassName = 'grid min-w-0 content-start gap-1 text-sm font-medium'
 
 function sceneCenter(scene: ScenePayload | undefined): Vec3 {
   if (!scene || scene.components.length === 0) return [0, 0, 0]
@@ -1092,13 +1092,12 @@ function EmitterDialog({
   )
 }
 
-function ReceiverCenterCoordinates({ center, rotation }: { center: Vec3; rotation?: Vec3 }) {
+function ReceiverCenterCoordinates({ center, rotation }: { center: Vec3; rotation: Vec3 }) {
   const coordinateInput = useRef<HTMLTextAreaElement>(null)
   const [copyFeedback, setCopyFeedback] = useState<{ value: string; message: string } | null>(null)
-  const coordinates = center.map(coordinate => coordinate.toFixed(rotation ? 4 : 1)).join(', ')
-  const value = rotation
-    ? `XYZ (mm): ${coordinates}\nTilt XYZ (°): ${rotation.map(angle => angle.toFixed(4)).join(', ')}`
-    : coordinates
+  const coordinates = center.map(coordinate => coordinate.toFixed(4)).join(', ')
+  const angles = rotation.map(angle => angle.toFixed(4)).join(', ')
+  const value = `XYZ (mm): ${coordinates}\nTilt XYZ (°): ${angles}`
   const copy = async () => {
     let message = '복사됨'
     try {
@@ -1118,11 +1117,11 @@ function ReceiverCenterCoordinates({ center, rotation }: { center: Vec3; rotatio
   return <div className="min-w-0 space-y-0.5 text-xs">
     <div className="flex flex-wrap items-center gap-1">
       <span>수광면 중심 · CAD X/Y/Z (mm)</span>
-      <HelpTooltip label="Receiver 중심 좌표 도움말">도면 원점 (0, 0, 0) 기준의 실제 수광면 중심입니다. 거리와 오프셋이 반영됩니다. {rotation ? 'Tilt XYZ는 일반 Receiver에 입력하는 절대 회전각이며 좌우·상하 시야각과 표기 방식이 다릅니다. Normal Flip은 별도 설정입니다.' : 'X, Y, Z는 소수 첫째 자리까지 복사합니다.'}</HelpTooltip>
-      <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5" onClick={() => void copy()}>{rotation ? '좌표·각도 복사' : '좌표 복사'}</Button>
+      <HelpTooltip label="Receiver 중심 좌표 도움말">도면 원점 (0, 0, 0) 기준의 실제 수광면 중심입니다. 거리와 오프셋이 반영됩니다. Tilt XYZ는 일반 Receiver의 절대 회전각입니다. Normal Flip은 별도 설정입니다.</HelpTooltip>
+      <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5" onClick={() => void copy()}>좌표·각도 복사</Button>
       {copyFeedback?.value === value ? <span role="status">{copyFeedback.message}</span> : null}
     </div>
-    <textarea ref={coordinateInput} aria-label={rotation ? 'Receiver 좌표와 Tilt XYZ' : 'Receiver 중심 X/Y/Z (mm)'} className="block w-full min-w-0 field-sizing-content resize-none bg-transparent font-mono" rows={rotation ? 2 : 1} value={value} readOnly />
+    <textarea ref={coordinateInput} aria-label="Receiver 좌표와 Tilt XYZ" className="block w-full min-w-0 resize-none bg-transparent font-mono text-xs leading-4" rows={2} value={value} readOnly />
   </div>
 }
 
@@ -1400,9 +1399,11 @@ function ReceiverDialog({
     [actions],
   )
 
-  const viewRotation = mode === 'view_angle' && previewReceiver
+  const poseRotation = previewReceiver &&
+    (mode === 'view_angle' || initialReceiver?.reference_mode === 'leak_preview_candidate')
     ? rotationFromPlaneAxes(previewReceiver.u_axis, previewReceiver.v_axis, previewReceiver.normal)
     : null
+  const viewRotation = mode === 'view_angle' ? poseRotation : null
 
   const handleApply = (saveAs = false, saveAsDatum = false) => {
     if (!canApply) return
@@ -1537,8 +1538,8 @@ function ReceiverDialog({
             onChange={(event) => setDisplayName(event.currentTarget.value)}
           />
         </label>
-        {initialReceiver?.reference_mode === 'leak_preview_candidate' ? (
-          <ReceiverCenterCoordinates center={previewReceiver?.center ?? initialReceiver.center} />
+        {previewReceiver && poseRotation ? (
+          <ReceiverCenterCoordinates center={previewReceiver.center} rotation={poseRotation} />
         ) : null}
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <label className="flex items-center gap-1">
@@ -1547,7 +1548,12 @@ function ReceiverDialog({
           </label>
           <HelpTooltip label="Receiver 경로 유도 도움말">저장 경로가 있으면 재사용합니다. 경로가 없으면 해석 시작 시 짧은 역추적으로 찾으며, 경로를 찾지 못하면 기본 발사로 진행합니다. 발사 확률 차이는 광량 가중치로 보정합니다. 활성 Receiver 한 개와 Minimum energy 0 또는 Russian Roulette가 필요합니다.</HelpTooltip>
           {pathGuidancePercent !== null ? (
-            <NumberField label="유도 비중 (%)" value={pathGuidancePercent} min={1} max={95} step={1} decimals={0} onChange={value => setPathGuidancePercent(Math.max(1, Math.min(95, value)))} />
+            <label className="flex items-center gap-1.5">
+              유도 비중 (%)
+              <NumberInput className="h-7 w-14 rounded-lg border border-input bg-background px-2"
+                value={pathGuidancePercent} min={1} max={95} step={1} decimals={0}
+                onValueChange={value => setPathGuidancePercent(Math.max(1, Math.min(95, value)))} />
+            </label>
           ) : null}
         </div>
         {mode === 'datum_plane' ? <>
@@ -1619,12 +1625,11 @@ function ReceiverDialog({
           value={rotation}
           onChange={setRotation}
         />
-        </> : mode === 'view_angle' ? <div className="space-y-3">
+        </> : mode === 'view_angle' ? <div className="space-y-4">
           <label className={fieldLabelClassName}><span>기준 방향</span><select aria-label="Receiver 시야각 기준 방향" className={inputClassName} value={viewAngles.axis} onChange={(event) => setViewAngles({ ...viewAngles, axis: event.currentTarget.value as ReceiverViewAngles['axis'] })}>{receiverViewDirections.map(([axis, label]) => <option key={axis} value={axis}>{label}</option>)}</select></label>
-          <div className="grid grid-cols-2 gap-2">{([['horizontal_deg','좌우 시야각 (°)',-90,90],['vertical_deg','상하 시야각 (°)',-90,90],['range_deg','주변 범위 (±°)',0,10],['step_deg','각도 간격 (°)',.1,90]] as const).map(([key,label,min,max]) => <NumberField key={key} label={label} ariaLabel={`Receiver ${label}`} value={viewAngles[key]} min={min} max={max} decimals={1} step={.1} onChange={(value) => setViewAngles({ ...viewAngles, [key]: Math.max(min,Math.min(max,value)) })} />)}</div>
+          <div className="grid grid-cols-2 gap-x-2 gap-y-4">{([['horizontal_deg','좌우 시야각 (°)',-90,90],['vertical_deg','상하 시야각 (°)',-90,90],['range_deg','주변 범위 (±°)',0,10],['step_deg','각도 간격 (°)',.1,90]] as const).map(([key,label,min,max]) => <NumberField key={key} label={label} ariaLabel={`Receiver ${label}`} value={viewAngles[key]} min={min} max={max} decimals={1} step={.1} onChange={(value) => setViewAngles({ ...viewAngles, [key]: Math.max(min,Math.min(max,value)) })} />)}</div>
           <div className="flex items-center justify-between gap-1"><span className="flex items-center gap-1 text-xs">{anglePlan.count}개 각도<HelpTooltip label="Receiver 시야각 범위 도움말">Preview와 같은 평행 관찰 방향 규칙입니다. 후면 −Z에서 좌우 +는 +X, 상하 +는 +Y입니다. 범위는 두 축에 각각 적용하고 중심·끝점을 포함합니다. 각도마다 Receiver 한 개로 독립 실행하므로 총 계산량도 각도 수만큼 증가합니다. Preview 검사 수준·해상도·셀 반복은 정밀해석 조건에 적용되지 않습니다.</HelpTooltip></span><Button size="sm" variant="outline" onClick={() => { const preview = leakPreviewStore.getState(); setViewAngles({ axis: preview.directions[0] ?? 'neg_z', horizontal_deg: preview.observer.horizontal_deg, vertical_deg: preview.observer.vertical_deg, range_deg: preview.observer.range_deg, step_deg: preview.observer.step_deg }) }}>Preview 각도 가져오기</Button></div>
           {anglePlan.error ? <div role="alert" className="text-xs text-destructive">{anglePlan.error}</div> : null}
-          {previewReceiver && viewRotation ? <ReceiverCenterCoordinates center={previewReceiver.center} rotation={viewRotation} /> : null}
           {distanceReference === 'leak_point' ? <div className="flex items-center gap-1 text-xs">검출점 · CAD X/Y/Z (mm) · {center.map(value => value.toFixed(1)).join(' / ')}<HelpTooltip label="Receiver 검출점 좌표 도움말">저장된 검출점의 도면 원점 기준 좌표입니다. 검출점부터 수광면까지의 배치 거리는 관찰 방향을 따라 측정합니다.</HelpTooltip></div> : <VectorFields label="관찰 기준점 · CAD X/Y/Z (mm)" help="Receiver 중심을 투영할 도면 원점 기준 좌표입니다. 기본값은 변환된 전체 모델 중심입니다. 수광면은 이 지점에서 관찰 방향으로 투영해 CAD 경계 밖에 배치합니다." labels={['X','Y','Z']} ariaLabels={['Receiver target X','Receiver target Y','Receiver target Z']} value={center} decimals={1} onChange={setCenter} />}
           {initialReceiver?.reference_mode === 'leak_preview_candidate' ? <label className={fieldLabelClassName}><span className="flex items-center gap-1">거리 기준<HelpTooltip label="Receiver 거리 기준 도움말">Leak Point는 저장된 검출점을 0mm로 삼고 검출 방향으로 이동합니다. 세트 외부는 전체 CAD 경계 바깥의 여유 거리입니다. 기존 Receiver는 저장된 기준을 유지합니다. Leak Point는 내부 반사면일 수 있어 가까운 Receiver가 실제 외부 유출 광량을 뜻하지 않을 수 있습니다.</HelpTooltip></span><select aria-label="Receiver 거리 기준" className={inputClassName} value={distanceReference} onChange={event => {
             const reference = event.currentTarget.value as 'set_bounds' | 'leak_point'
@@ -2483,9 +2488,17 @@ export function RayTracingPanel({
         onRetry={() => void gpuCudaStatusQuery.refresh()}
       />
 
+      <CollapsibleSection
+        title={`ROI · 활성 ${roiScopes.filter(scope => scope.active).length}개`}
+        defaultOpen={roiScopes.some(scope => scope.active)}
+        onOpenChange={open => { if (!open) actions.setRoiBoxSelectionArmed(false) }}
+      >
+        <RoiSelectionPanel scene={scene} />
+      </CollapsibleSection>
+
       <section className="space-y-2">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-foreground uppercase">
             <Lightbulb className="size-3.5 text-warning" />
             Emitter
             <HelpTooltip label="Emitter 도움말">
@@ -2657,7 +2670,7 @@ export function RayTracingPanel({
 
       <section className="space-y-2 border-t border-border pt-3">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-foreground uppercase">
             <Aperture className="size-3.5 text-primary" />
             Receiver
             <HelpTooltip label="Receiver 도움말">
@@ -2671,10 +2684,10 @@ export function RayTracingPanel({
           </div>
           <Badge variant="outline">{receivers.length}</Badge>
         </div>
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="@container grid grid-cols-[repeat(3,minmax(0,1fr))] gap-1.5">
           <Button
             variant="outline"
-            size="sm"
+            size="sm" className="h-auto min-h-7 min-w-0 whitespace-normal px-1 py-0.5 leading-tight"
             aria-label="Add Datum Plane Receiver"
             disabled={!scene || isRunning}
             onClick={() => {
@@ -2682,12 +2695,12 @@ export function RayTracingPanel({
               setReceiverMode('datum_plane')
             }}
           >
-            <Plus />
+            <Plus className="hidden @min-[20rem]:block" />
             Datum Plane
           </Button>
           <Button
             variant="outline"
-            size="sm"
+            size="sm" className="h-auto min-h-7 min-w-0 whitespace-normal px-1 py-0.5 leading-tight"
             aria-label="Add Current View Receiver"
             disabled={!scene || !cameraFrame || isRunning}
             onClick={() => {
@@ -2695,10 +2708,10 @@ export function RayTracingPanel({
               setReceiverMode('current_view')
             }}
           >
-            <Camera />
+            <Camera className="hidden @min-[20rem]:block" />
             Current View
           </Button>
-          <Button variant="outline" size="sm" aria-label="Add View Angle Receiver" disabled={!scene || isRunning || batchRayTraceActive} onClick={() => { setEditingReceiverId(null); setReceiverMode('view_angle') }}><Aperture />시야각</Button>
+          <Button variant="outline" size="sm" className="h-auto min-h-7 min-w-0 whitespace-normal px-1 py-0.5 leading-tight" aria-label="Add View Angle Receiver" disabled={!scene || isRunning || batchRayTraceActive} onClick={() => { setEditingReceiverId(null); setReceiverMode('view_angle') }}><Aperture className="hidden @min-[20rem]:block" />시야각</Button>
         </div>
         {receivers.length === 0 ? (
           <p className="rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
@@ -2743,7 +2756,6 @@ export function RayTracingPanel({
                     {receiver.width_mm.toFixed(1)} × {receiver.height_mm.toFixed(1)} mm
                     {receiver.path_guidance_percent != null && ` · 경로 유도 ${receiver.path_guidance_percent}%`}
                   </div>
-                  {receiver.reference_mode === 'leak_preview_candidate' ? <ReceiverCenterCoordinates center={receiver.center} /> : null}
                 </div>
                 <Button
                   variant="ghost"
@@ -2784,7 +2796,7 @@ export function RayTracingPanel({
 
       <section className="border-t border-border pt-3">
         <details className="group rounded-lg border border-border bg-background/35">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-3 py-2.5 text-sm font-semibold tracking-wide text-muted-foreground uppercase transition-colors hover:bg-primary/5 [&::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-3 py-2.5 text-sm font-semibold text-foreground uppercase transition-colors hover:bg-primary/5 [&::-webkit-details-marker]:hidden">
             <Activity className="size-3.5" />
             <span className="flex-1">Run Options</span>
             <span className="hidden text-xs font-medium normal-case tracking-normal text-muted-foreground group-open:inline">
@@ -2794,7 +2806,7 @@ export function RayTracingPanel({
               Ray 수, 최대 반사 횟수, Blocker 적용을 먼저 확인하세요.
             </HelpTooltip>
           </summary>
-          <div className="grid gap-3 border-t border-border p-3">
+          <div className="grid gap-4 border-t border-border p-3">
             <RunOptionCheckbox
               label="Blocker"
               checked={Boolean(config.apply_preview_blockers)}
@@ -2805,7 +2817,6 @@ export function RayTracingPanel({
             />
             <div className="grid gap-1">
               <NumberField
-                className="grid content-start"
                 label="Ray 수"
                 ariaLabel="Run option emitter rays"
                 value={runOptionEmitterRayCount}
@@ -2829,7 +2840,6 @@ export function RayTracingPanel({
             </div>
             <div className="grid gap-1">
               <NumberField
-                className="grid content-start"
                 label="Max reflections"
                 value={config.max_depth}
                 min={0}
@@ -2849,7 +2859,6 @@ export function RayTracingPanel({
             </div>
             <div className="grid gap-1">
               <NumberField
-                className="grid content-start"
                 label="Max stored"
                 value={config.max_stored_paths}
                 min={0}
@@ -2871,8 +2880,8 @@ export function RayTracingPanel({
               <summary className="cursor-pointer rounded-lg px-2.5 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted/45">
                 고급 옵션
               </summary>
-              <div className="grid gap-3 border-t border-border p-2.5">
-                <label className={runOptionFieldClassName}>
+              <div className="grid gap-4 border-t border-border p-2.5">
+                <label className={fieldLabelClassName}>
                   <span className="flex items-center gap-1.5">
                     Energy threshold basis
                     <HelpTooltip label="Energy threshold basis 도움말">
@@ -2905,7 +2914,7 @@ export function RayTracingPanel({
                     ? '광원별 초기 Ray 에너지 대비 비율입니다. Russian roulette은 이 값 미만에서 확률 종료를 적용합니다. 0이면 에너지 종료가 해제되고 최대 반사 횟수는 유지됩니다.'
                     : 'Ray당 절대 광속입니다. Russian roulette은 이 값 미만에서 확률 종료를 적용합니다. 0이면 에너지 종료가 해제됩니다.'}
                 />
-                <label className={runOptionFieldClassName}>
+                <label className={fieldLabelClassName}>
                   <span className="flex items-center gap-1.5">
                     Termination
                     <HelpTooltip label="Termination 도움말">
@@ -2933,7 +2942,7 @@ export function RayTracingPanel({
                     <option value="russian_roulette">Russian roulette</option>
                   </select>
                 </label>
-                <label className={runOptionFieldClassName}>
+                <label className={fieldLabelClassName}>
                   <span className="flex items-center gap-1.5">
                     Contribution
                     <HelpTooltip label="Contribution 도움말">
@@ -3017,7 +3026,7 @@ export function RayTracingPanel({
                   help="실제 추적 구간의 센서 면적·차폐·수용각·ROI 제외와 최종 검출을 기록합니다. 반사 구간은 중복 집계되므로 발사 Ray 수와 다릅니다. 진단은 CPU에서 수행하며 GPU 선택 시 CAD 교차 계산은 선택 장치를 유지합니다. 일반 실행보다 느릴 수 있습니다. 결과 창의 순방향 원인 진단에서 확인하세요."
                 />
                 {previewDiagnosticsRef && <div className="empty:hidden" ref={previewDiagnosticsRef} />}
-                <label className={runOptionFieldClassName}>
+                <label className={fieldLabelClassName}>
                   <span className="flex items-center gap-1.5">
                     Primary ray sampling
                     <HelpTooltip label="Primary ray sampling 도움말">
@@ -3063,7 +3072,7 @@ export function RayTracingPanel({
                     description="전체 primary ray 중 Receiver 방향으로 제안할 비율입니다. 기본 0.5를 권장하며, 값이 너무 높으면 간접광·차폐 경로 탐색이 부족해질 수 있습니다."
                   />
                 ) : null}
-                <label className={runOptionFieldClassName}>
+                <label className={fieldLabelClassName}>
                   <span className="flex items-center gap-1.5">
                     Reflected ray sampling
                     <HelpTooltip label="Reflected ray sampling 도움말">
@@ -3114,7 +3123,7 @@ export function RayTracingPanel({
                     description="Lambertian 반사 표본 중 Receiver 방향으로 제안할 비율입니다. 기본 0.5를 권장합니다."
                   />
                 ) : null}
-                <label className={runOptionFieldClassName}>
+                <label className={fieldLabelClassName}>
                   <span className="flex items-center gap-1.5">
                     충돌 계산 방식
                     <HelpTooltip label="충돌 계산 방식 도움말">
