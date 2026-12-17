@@ -89,8 +89,9 @@ describe('Step 11 result UI', () => {
     const input = screen.getByRole('spinbutton', { name: '적용 광원 총광속 (lm)' })
     fireEvent.change(input, { target: { value: '10' } })
     expect(screen.getByText('1.250 lm')).toBeTruthy()
-    expect(screen.getByText('72.500')).toBeTruthy()
     expect(screen.getByText('125.000')).toBeTruthy()
+    expect(screen.getByText('Peak nit')).toBeTruthy()
+    expect(screen.getByText('Mean nit')).toBeTruthy()
     expect(result.receiver_grids[0].flux_lumen[0][0]).toBe(0.001)
     fireEvent.click(screen.getByRole('button', { name: '초기화' }))
     expect(screen.getByText('0.125 lm')).toBeTruthy()
@@ -1150,11 +1151,6 @@ describe('Step 11 result UI', () => {
     expect(workspaceStore.getState().receiverHeatmap3dInterpolation).toBe('smooth')
 
     fireEvent.click(
-      screen.getByRole('button', { name: '3D Heatmap basis View Cone' }),
-    )
-    expect(workspaceStore.getState().receiverHeatmap3dBasis).toBe('cone')
-
-    fireEvent.click(
       screen.getByRole('button', { name: '3D Heatmap color Mono' }),
     )
     expect(workspaceStore.getState().receiverHeatmap3dColorMode).toBe('mono')
@@ -1335,18 +1331,10 @@ describe('Step 11 result UI', () => {
     expect(autoScaleButton.getAttribute('aria-pressed')).toBe('true')
     const scale = screen.getByTestId('receiver_001-luminance-scale')
     expect(scale.getAttribute('data-scale-mode')).toBe('auto')
-    expect(Number(scale.getAttribute('data-scale-max-nit'))).toBeCloseTo(12.5)
-    const drawCountBeforeCone = putImageData.mock.calls.length
-    fireEvent.click(screen.getByRole('button', { name: 'View Cone' }))
-    expect(scale.getAttribute('data-luminance-basis')).toBe('cone')
-    expect(Number(scale.getAttribute('data-scale-max-nit'))).toBeCloseTo(12.5)
-    expect(putImageData.mock.calls.length).toBeGreaterThan(drawCountBeforeCone)
-    fireEvent.click(screen.getByRole('button', { name: 'Existing' }))
-    expect(scale.getAttribute('data-luminance-basis')).toBe('surface')
-    expect(Number(scale.getAttribute('data-scale-max-nit'))).toBeCloseTo(12.5)
+    expect(Number(scale.getAttribute('data-scale-max-nit'))).toBeCloseTo(50)
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }))
     expect(scale.getAttribute('data-scale-mode')).toBe('compare')
-    expect(Number(scale.getAttribute('data-scale-max-nit'))).toBeCloseTo(25)
+    expect(Number(scale.getAttribute('data-scale-max-nit'))).toBeCloseTo(100)
     fireEvent.click(screen.getByRole('button', { name: 'Customize' }))
     fireEvent.change(
       screen.getByRole('spinbutton', { name: 'Custom luminance scale minimum' }),

@@ -1,6 +1,7 @@
 import type { RayTraceResult, ReceiverGrid, ReceiverSpec } from '@/api'
 
 import {
+  receiverConeLuminanceMultiplier,
   receiverHeatmapColor,
   receiverHeatmapDisplayValues,
 } from './receiver-heatmap'
@@ -35,11 +36,14 @@ export function receiverGridLuminanceValues(
 
 export function receiverHeatmap3dCommonPeak(result: RayTraceResult): number {
   let peak = 0
-  for (const grid of result.receiver_grids) {
+  for (const receiver of result.receivers) {
+    const grid = result.receiver_grids.find((item) => item.receiver_id === receiver.receiver_id)
+    if (!grid) continue
     const values = receiverGridLuminanceValues(
       grid,
       result.config.k_abs,
       result.config.k_brdf,
+      receiverConeLuminanceMultiplier(receiver.acceptance_angle_deg),
     )
     for (const value of values) peak = Math.max(peak, value)
   }

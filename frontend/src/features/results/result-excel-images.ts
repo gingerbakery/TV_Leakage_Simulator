@@ -105,13 +105,13 @@ export function resultExcelImageSheets(cases: ExportCase[], options: ImageOption
     for (const receiver of item.result.receivers) {
       const grid = item.result.receiver_grids.find((candidate) => candidate.receiver_id === receiver.receiver_id)
       if (!grid) continue
-      const factor = item.result.config.k_abs * item.result.config.k_brdf / (Math.max(grid.bin_area_mm2 * 1e-6, 1e-18) * Math.PI)
-      const values = grid.flux_lumen.flat().map((flux) => flux * factor)
-      const peak = values.reduce((maximum, value) => Math.max(maximum, value), 0)
-      const coneMultiplier = receiverConeLuminanceMultiplier(
-        receiver.acceptance_angle_deg,
+      const coneMultiplier = receiverConeLuminanceMultiplier(receiver.acceptance_angle_deg)
+      const factor = item.result.config.k_abs * item.result.config.k_brdf * coneMultiplier /
+        (Math.max(grid.bin_area_mm2 * 1e-6, 1e-18) * Math.PI)
+      const peak = grid.flux_lumen.reduce(
+        (maximum, row) => row.reduce((rowPeak, flux) => Math.max(rowPeak, flux * factor), maximum),
+        0,
       )
-      const conePeak = peak * coneMultiplier
       const { minNit, maxNit } = options.mode === 'customize'
         ? customReceiverLuminanceRange(options.minNit, options.maxNit)
         : {
@@ -121,32 +121,20 @@ export function resultExcelImageSheets(cases: ExportCase[], options: ImageOption
           }
       for (const colorMode of ['color', 'mono'] as const) {
         const canvas = document.createElement('canvas')
-        canvas.width = 1600
+        canvas.width = 800
         canvas.height = 600
         const context = canvas.getContext('2d')
         if (!context) throw new Error('Heatmap 이미지 생성에 필요한 Canvas를 사용할 수 없습니다.')
         context.fillStyle = '#ffffff'
-        context.fillRect(0, 0, 1600, 600)
+        context.fillRect(0, 0, 800, 600)
         const receiverName = receiver.display_name || receiver.receiver_id
         drawHeatmapPanel(
           context,
           0,
-          `${item.name} / ${receiverName} · Existing · ${colorMode === 'mono' ? 'Mono' : 'Color'}`,
+          `${item.name} / ${receiverName} · ${colorMode === 'mono' ? 'Mono' : 'Color'}`,
           receiver,
           grid.flux_lumen,
           factor,
-          minNit,
-          maxNit,
-          options.mode,
-          colorMode,
-        )
-        drawHeatmapPanel(
-          context,
-          800,
-          `${item.name} / ${receiverName} · View Cone · ${colorMode === 'mono' ? 'Mono' : 'Color'}`,
-          receiver,
-          grid.flux_lumen,
-          factor * coneMultiplier,
           minNit,
           maxNit,
           options.mode,
@@ -157,9 +145,9 @@ export function resultExcelImageSheets(cases: ExportCase[], options: ImageOption
         sheets.push({ name: `Heatmap ${colorMode === 'mono' ? 'Mono ' : ''}${sheets.length + 1}`, columnWidths: [24, 32, 24, 24],
           rows: [['Case', 'Receiver', 'CAD', 'Run ID'],
             [item.name, receiver.display_name || receiver.receiver_id, item.cad_name, item.result.run_id],
-            ['Scale mode', 'Minimum (nit)', 'Maximum (nit)', 'Existing Peak (nit)', 'View Cone Peak (nit)'],
-            [options.mode, minNit, maxNit, peak, conePeak]],
-          images: [{ png, width: 1600, height: 600, row: 5 }],
+            ['Scale mode', 'Minimum (nit)', 'Maximum (nit)', 'Peak (nit)'],
+            [options.mode, minNit, maxNit, peak]],
+          images: [{ png, width: 800, height: 600, row: 5 }],
         })
       }
     }

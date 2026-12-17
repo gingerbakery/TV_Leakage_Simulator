@@ -2001,9 +2001,6 @@ export function ThreeViewerCanvas({
   const receiverHeatmap3dInterpolation = useWorkspaceStore(
     workspaceSelectors.receiverHeatmap3dInterpolation,
   )
-  const receiverHeatmap3dBasis = useWorkspaceStore(
-    workspaceSelectors.receiverHeatmap3dBasis,
-  )
   const receiverHeatmap3dColorMode = useWorkspaceStore(
     workspaceSelectors.receiverHeatmap3dColorMode,
   )
@@ -5853,15 +5850,14 @@ export function ThreeViewerCanvas({
         continue
       }
       const luminanceMultiplier =
-        receiverHeatmap3dBasis === 'cone'
-          ? receiverConeLuminanceMultiplier(receiver.acceptance_angle_deg)
-          : 1
-      const surfaceValues = receiverGridLuminanceValues(
+        receiverConeLuminanceMultiplier(receiver.acceptance_angle_deg)
+      const luminanceValues = receiverGridLuminanceValues(
         grid,
         rayTraceResult.config.k_abs,
         rayTraceResult.config.k_brdf,
+        luminanceMultiplier,
       )
-      const localPeak = surfaceValues.reduce(
+      const localPeak = luminanceValues.reduce(
         (peak, value) => Math.max(peak, value),
         0,
       )
@@ -5904,7 +5900,6 @@ export function ThreeViewerCanvas({
     rayTraceResult,
     receiverHeatmap3dCustomMaxNit,
     receiverHeatmap3dCustomMinNit,
-    receiverHeatmap3dBasis,
     receiverHeatmap3dColorMode,
     receiverHeatmap3dInterpolation,
     receiverHeatmap3dMode,

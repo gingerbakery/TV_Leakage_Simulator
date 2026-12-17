@@ -262,14 +262,10 @@ function caseLuminance(
   receiverScope: ReceiverCompareScope = 'all',
 ): {
   peakNit: number
-  meanNit: number
   lightAreaMm2: Record<1 | 5 | 10, number>
 } {
   let peakNit = 0
-  let weightedMean = 0
-  let totalArea = 0
   const receivers = scopedReceivers(result, receiverScope)
-  const receiverIds = new Set(receivers.map((item) => item.receiver_id))
   for (const receiver of receivers) {
     const metrics = objectValue(result.metrics, receiver.receiver_id)
     const grid = result.receiver_grids.find((item) => item.receiver_id === receiver.receiver_id)
@@ -282,23 +278,24 @@ function caseLuminance(
             0,
           ) * result.config.k_abs * result.config.k_brdf / binAreaM2 / Math.PI
         : 0
-    const receiverMean = numeric(metrics.mean_nit_est)
-    const area = Math.max(0, receiver.width_mm * receiver.height_mm)
-    peakNit = Math.max(peakNit, receiverPeak)
-    weightedMean += receiverMean * area
-    totalArea += area
+    const conePeak = typeof metrics.cone_peak_nit_est === 'number'
+      ? metrics.cone_peak_nit_est
+      : receiverPeak * receiverConeLuminanceMultiplier(receiver.acceptance_angle_deg)
+    peakNit = Math.max(peakNit, conePeak)
   }
-  const meanNit = totalArea > 0 ? weightedMean / totalArea : 0
   const thresholds = [1, 5, 10] as const
   const lightAreaMm2: Record<1 | 5 | 10, number> = { 1: 0, 5: 0, 10: 0 }
-  for (const grid of result.receiver_grids.filter((item) => receiverIds.has(item.receiver_id))) {
+  for (const receiver of receivers) {
+    const grid = result.receiver_grids.find((item) => item.receiver_id === receiver.receiver_id)
+    if (!grid) continue
+    const coneMultiplier = receiverConeLuminanceMultiplier(receiver.acceptance_angle_deg)
     const binAreaMm2 = Math.max(0, numeric(grid.bin_area_mm2))
     const binAreaM2 = binAreaMm2 * 1e-6
     for (const row of grid.flux_lumen) {
       for (const flux of row) {
         const nit =
           binAreaM2 > 0
-            ? (result.config.k_abs * result.config.k_brdf * numeric(flux)) /
+            ? (result.config.k_abs * result.config.k_brdf * numeric(flux) * coneMultiplier) /
               binAreaM2 /
               Math.PI
             : 0
@@ -312,7 +309,6 @@ function caseLuminance(
   }
   return {
     peakNit,
-    meanNit,
     lightAreaMm2,
   }
 }
@@ -328,9 +324,31 @@ function correspondingReceiverPeakNit(
         receiverComparisonKey(item) === receiverComparisonKey(referenceReceiver),
     ) ??
     ordered.find((item) => item.receiver_id === referenceReceiver.receiver_id)
-  return receiver
-    ? numeric(objectValue(result.metrics, receiver.receiver_id).peak_nit_est)
-    : 0
+  if (!receiver) return 0
+  const metrics = objectValue(result.metrics, receiver.receiver_id)
+  return typeof metrics.cone_peak_nit_est === 'number'
+    ? numeric(metrics.cone_peak_nit_est)
+    : numeric(metrics.peak_nit_est) * receiverConeLuminanceMultiplier(receiver.acceptance_angle_deg)
+}
+
+function detectedMeanNit(
+  grid: ReceiverGrid | undefined,
+  config: RayTraceResult['config'],
+): number {
+  if (!grid || grid.bin_area_mm2 <= 0) return 0
+  let detectedFlux = 0
+  let detectedCellCount = 0
+  for (const row of grid.flux_lumen) {
+    for (const flux of row) {
+      if (flux > 0) {
+        detectedFlux += flux
+        detectedCellCount += 1
+      }
+    }
+  }
+  if (detectedCellCount === 0) return 0
+  const detectedAreaM2 = detectedCellCount * grid.bin_area_mm2 * 1e-6
+  return (detectedFlux / detectedAreaM2) * config.k_abs * config.k_brdf / Math.PI
 }
 
 function receiverLightAreas(
@@ -656,6 +674,7 @@ function analysisExcelSheets(
       const coneMultiplier = receiverConeLuminanceMultiplier(
         receiver.acceptance_angle_deg,
       )
+      const meanNit = detectedMeanNit(grid, item.result.config)
       return [[
         item.name,
         item.cad_name,
@@ -668,13 +687,10 @@ function analysisExcelSheets(
         receiver.width_mm / Math.max(1, receiver.resolution[0]),
         receiver.height_mm / Math.max(1, receiver.resolution[1]),
         receiver.acceptance_angle_deg,
-        numeric(metrics.peak_nit_est),
+        numeric(metrics.cone_peak_nit_est) || numeric(metrics.peak_nit_est) * coneMultiplier,
         peak?.xMm ?? null,
         peak?.yMm ?? null,
-        numeric(metrics.mean_nit_est),
-        numeric(metrics.p95_nit_est),
-        numeric(metrics.cone_peak_nit_est) || numeric(metrics.peak_nit_est) * coneMultiplier,
-        numeric(metrics.cone_mean_nit_est) || numeric(metrics.mean_nit_est) * coneMultiplier,
+        meanNit * coneMultiplier,
         numeric(metrics.cone_p95_nit_est) || numeric(metrics.p95_nit_est) * coneMultiplier,
         numeric(metrics.cone_projected_solid_angle_sr) || Math.PI / coneMultiplier,
         numeric(metrics.total_flux_lumen),
@@ -798,12 +814,11 @@ function analysisExcelSheets(
         'Case', 'CAD', 'Receiver', 'Enabled', 'Width (mm)', 'Height (mm)',
         'Resolution X', 'Resolution Y', 'Pixel X (mm)', 'Pixel Y (mm)',
         'Acceptance Angle (deg)', 'Peak (nit)', 'Peak X (mm)', 'Peak Y (mm)',
-        'Mean (nit)', 'P95 (nit)', 'Cone Peak (nit)', 'Cone Mean (nit)',
-        'Cone P95 (nit)', 'Projected Solid Angle (sr)', 'Total Flux (lm)', 'Light Area @1% (mm²)',
+        'Mean (nit)', 'P95 (nit)', 'Projected Solid Angle (sr)', 'Total Flux (lm)', 'Light Area @1% (mm²)',
         'Light Area @5% (mm²)', 'Light Area @10% (mm²)', 'Hits',
         'Error Estimate (%)', 'Peak-Area Error (%)', 'Run ID',
       ], ...receiverRows],
-      columnWidths: [18, 24, 22, 10, 13, 13, 13, 13, 13, 13, 22, 14, 14, 14, 14, 14, 17, 17, 17, 24, 18, 23, 23, 24, 12, 20, 21, 22],
+      columnWidths: [18, 24, 22, 10, 13, 13, 13, 13, 13, 13, 22, 14, 14, 14, 14, 14, 24, 18, 23, 23, 24, 12, 20, 21, 22],
     },
     {
       name: 'Run Conditions',
@@ -1123,8 +1138,6 @@ function ReceiverHeatmap({
     pathIndices: number[]
   } | null>(null)
   const [displayMode, setDisplayMode] = useState<'luminance' | 'error'>('luminance')
-  const [luminanceBasis, setLuminanceBasis] =
-    useState<'surface' | 'cone'>('surface')
   const [colorMode, setColorMode] = useState<'color' | 'mono'>('color')
   const [displayScale, setDisplayScale] = useState(1)
   const [displayBoundaryWidthPx, setDisplayBoundaryWidthPx] = useState(0)
@@ -1267,17 +1280,12 @@ function ReceiverHeatmap({
   }, [maximumDisplayScale])
 
   const coneMultiplier = receiverConeLuminanceMultiplier(receiver.acceptance_angle_deg)
-  // Keep one fixed display scale while switching the calculation basis.
-  // Cone luminance is a uniform angular normalization of the same accepted
-  // flux grid; rescaling both the values and Auto maximum would make the
-  // Heatmap colors look unchanged and hide the actual intensity difference.
   const displayedLuminanceScale = luminanceScale
   const luminanceValues = useMemo(() => {
     const binAreaM2 = Math.max(grid.bin_area_mm2 * 1e-6, 1e-18)
-    const scale = (kAbs * kBrdf) / (binAreaM2 * Math.PI) *
-      (luminanceBasis === 'cone' ? coneMultiplier : 1)
+    const scale = (kAbs * kBrdf * coneMultiplier) / (binAreaM2 * Math.PI)
     return receiverHeatmapDisplayValues(grid).map((value) => value * scale)
-  }, [coneMultiplier, grid, kAbs, kBrdf, luminanceBasis])
+  }, [coneMultiplier, grid, kAbs, kBrdf])
   const errorValues = useMemo(() => {
     const squaredGrid = grid.flux_squared_lumen2_grid
     if (!squaredGrid) return []
@@ -1681,17 +1689,6 @@ function ReceiverHeatmap({
             <button type="button" aria-pressed={displayMode === 'luminance'} className={`rounded px-2 py-0.5 ${displayMode === 'luminance' ? 'bg-primary/15 font-semibold text-primary' : ''}`} onClick={() => setDisplayMode('luminance')}>Luminance</button>
             <button type="button" aria-pressed={displayMode === 'error'} disabled={errorValues.length === 0} className={`rounded px-2 py-0.5 disabled:opacity-35 ${displayMode === 'error' ? 'bg-primary/15 font-semibold text-primary' : ''}`} onClick={() => setDisplayMode('error')}>Error map</button>
           </div>
-          {displayMode === 'luminance' ? (
-            <div className="flex items-center gap-1">
-              <span className="whitespace-nowrap font-semibold text-foreground">
-                Luminance basis
-              </span>
-              <div className="flex rounded-md border border-border bg-background/60 p-0.5">
-                <button type="button" aria-pressed={luminanceBasis === 'surface'} className={`rounded px-2 py-0.5 ${luminanceBasis === 'surface' ? 'bg-primary/15 font-semibold text-primary' : ''}`} onClick={() => setLuminanceBasis('surface')}>Existing</button>
-                <button type="button" aria-pressed={luminanceBasis === 'cone'} className={`rounded px-2 py-0.5 ${luminanceBasis === 'cone' ? 'bg-primary/15 font-semibold text-primary' : ''}`} onClick={() => setLuminanceBasis('cone')}>View Cone</button>
-              </div>
-            </div>
-          ) : null}
           <div className="flex rounded-md border border-border bg-background/60 p-0.5">
             <button type="button" aria-pressed={colorMode === 'color'} className={`rounded px-2 py-0.5 ${colorMode === 'color' ? 'bg-primary/15 font-semibold text-primary' : ''}`} onClick={() => setColorMode('color')}>Color</button>
             <button type="button" aria-pressed={colorMode === 'mono'} className={`rounded px-2 py-0.5 ${colorMode === 'mono' ? 'bg-primary/15 font-semibold text-primary' : ''}`} onClick={() => setColorMode('mono')}>Mono</button>
@@ -1792,7 +1789,6 @@ function ReceiverHeatmap({
       <div
         data-testid={`${grid.receiver_id}-luminance-scale`}
         data-scale-mode={displayedLuminanceScale.mode}
-        data-luminance-basis={luminanceBasis}
         data-scale-min-nit={displayedLuminanceScale.minNit}
         data-scale-max-nit={displayedLuminanceScale.maxNit}
         className="mb-2 flex items-center justify-end gap-2 text-xs text-muted-foreground"
@@ -1800,7 +1796,7 @@ function ReceiverHeatmap({
         <span className="font-medium text-foreground">
           {displayMode === 'error'
             ? 'Error scale'
-            : `${luminanceBasis === 'cone' ? 'View Cone' : 'Existing'} · ${displayedLuminanceScale.mode === 'auto' ? 'Auto' : displayedLuminanceScale.mode === 'compare' ? 'Compare' : 'Customize'} nit scale`}
+            : `${displayedLuminanceScale.mode === 'auto' ? 'Auto' : displayedLuminanceScale.mode === 'compare' ? 'Compare' : 'Customize'} nit scale`}
         </span>
         <span className="font-mono">
           {displayMode === 'error' ? '0%' : `${formatMetric(displayedLuminanceScale.minNit)} nit`}
@@ -3625,19 +3621,13 @@ export function RayTraceResultWindow({
                   result,
                   receiver.receiver_id,
                 )
-                const currentPeakNit = numeric(values.peak_nit_est) * fluxScale
                 const coneMultiplier = receiverConeLuminanceMultiplier(
                   receiver.acceptance_angle_deg,
                 )
-                const conePeakNit = typeof values.cone_peak_nit_est === 'number'
+                const currentPeakNit = typeof values.cone_peak_nit_est === 'number'
                   ? numeric(values.cone_peak_nit_est) * fluxScale
-                  : currentPeakNit * coneMultiplier
-                const coneMeanNit = typeof values.cone_mean_nit_est === 'number'
-                  ? numeric(values.cone_mean_nit_est) * fluxScale
-                  : numeric(values.mean_nit_est) * fluxScale * coneMultiplier
-                const coneSolidAngle = typeof values.cone_projected_solid_angle_sr === 'number'
-                  ? numeric(values.cone_projected_solid_angle_sr)
-                  : Math.PI / coneMultiplier
+                  : numeric(values.peak_nit_est) * fluxScale * coneMultiplier
+                const meanNit = detectedMeanNit(grid, result.config) * coneMultiplier
                 const peakPosition = grid
                   ? receiverHeatmapPeakPosition(
                       grid,
@@ -3758,18 +3748,18 @@ export function RayTraceResultWindow({
                       />
                       <Stat
                         className="order-4 col-span-2"
-                        label="Existing Peak Nit"
+                        label="Peak nit"
                         value={formatMetric(currentPeakNit)}
                         detail={peakPosition
                           ? `X ${formatReceiverCoordinate(peakPosition.xMm)} mm · Y ${formatReceiverCoordinate(peakPosition.yMm)} mm`
                           : 'X — · Y —'}
-                        help="이 Receiver Heatmap에서 가장 밝은 셀의 추정 휘도입니다. 아래 X/Y는 같은 Peak 셀 중심의 Receiver Local 좌표이며 3D Viewer의 Receiver 축과 일치합니다."
+                        help="Acceptance Cone의 투영 입체각으로 환산한 가장 밝은 Receiver 셀의 평균 휘도입니다. X/Y는 해당 셀 중심의 Receiver Local 좌표입니다."
                       />
                       <Stat
                         className="order-5 col-span-2"
-                        label="Existing Mean Nit"
-                        value={formatMetric(numeric(values.mean_nit_est) * fluxScale)}
-                        help="이 Receiver 전체 Heatmap 셀의 평균 추정 휘도입니다. 밝은 영역뿐 아니라 빛이 없는 셀도 포함합니다."
+                        label="Mean nit"
+                        value={`${formatMetric(meanNit)} nit`}
+                        help="Acceptance Cone 기준으로 환산한 휘도를 광속이 0보다 큰 셀에 대해서만 평균합니다. 검출 셀이 없으면 0 nit입니다."
                       />
                       <Stat
                         className="order-6 col-span-2"
@@ -3778,19 +3768,6 @@ export function RayTraceResultWindow({
                           numeric(values.total_flux_lumen) * fluxScale,
                         )} lm`}
                         help="이 Receiver에 도달한 전체 광량입니다. 밝기 세기와 영역을 종합한 에너지 값이며 Peak nit와 의미가 다릅니다."
-                      />
-                      <Stat
-                        className="order-7 col-span-2"
-                        label="View Cone Peak Nit"
-                        value={formatMetric(conePeakNit)}
-                        detail={`${formatMetric(receiver.acceptance_angle_deg, 1)}° · Ωp ${formatMetric(coneSolidAngle, 4)} sr`}
-                        help="Acceptance Cone 안으로 들어온 광속을 Receiver 셀 면적과 투영 입체각으로 나눈 관찰 방향 기반 평균 휘도입니다. 90°에서는 기존 값과 같고, 좁은 Cone에서는 동일 광속이 더 작은 입체각에 모인 것으로 계산됩니다."
-                      />
-                      <Stat
-                        className="order-8 col-span-2"
-                        label="View Cone Mean Nit"
-                        value={formatMetric(coneMeanNit)}
-                        help="View Cone 방식으로 환산한 Receiver 전체 셀의 평균 휘도입니다. 기존 방식과 같은 Ray 결과를 사용하므로 재추적 없이 비교할 수 있습니다."
                       />
                       <Stat
                         className="order-3 col-span-2"
