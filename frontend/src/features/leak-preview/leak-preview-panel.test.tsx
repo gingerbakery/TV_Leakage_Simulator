@@ -564,14 +564,16 @@ it.each([true, false])('prepares ROI and the detected view-angle receiver (confi
     bins:[[0,30],[30,60],[60,80],[80,90]].map(([min_deg,max_deg]) => ({min_deg,max_deg,count:0,flux_lumen:0})) }
   result.metrics._observer_probe_summary = { contract: 'observer_path_support_v1', execution_backend: 'cpu',
     measure: 'path_support_counts', settings: { ...defaultObserverSettings, step_deg: .5, resolution: 8 },
-    attempted_count: 128, planned_count: 128, direct_count: 1, reflected_count: 0, excluded_count: 0,
+    attempted_count: 128, planned_count: 128, direct_count: 2, reflected_count: 0, excluded_count: 0,
     depth_limited_count: 0, complete: true, stopped: false, runtime_sec: .1,
-    views: [{ horizontal_deg: 80, vertical_deg: 20, direct_count: 1, reflected_count: 0,
+    views: [{ horizontal_deg: 80, vertical_deg: 20, direct_count: 2, reflected_count: 0,
       direction: canonical.normal.map((value) => -value), observer_center: canonical.center,
       u_axis: canonical.u_axis, v_axis: canonical.v_axis, spacing_mm: [1, 1] }],
     cells: [{ view_index: 0, row: 0, column: 0, position: [30, 30, 10], direct_count: 1, reflected_count: 0, min_depth: 0, max_depth: 0,
       representative_path: [[30,30,10],canonical.center], path_validation:{status:'valid',endpoint_kind:'cad_surface'},
-      ...(confirmedOpening ? { aperture:{contract:'bounded_planar_opening_v1',id:'test-opening',position:[30,30,10],exterior_shell_certified:false} } : {}) }] }
+      ...(confirmedOpening ? { aperture:{contract:'bounded_planar_opening_v1',id:'test-opening',position:[30,30,10],exterior_shell_certified:false} } : {}) }, { view_index: 0, row: 0, column: 3, position: [30, 30, 10], direct_count: 1,
+      reflected_count: 0, min_depth: 0, max_depth: 0, representative_path: [[30,30,10],canonical.center],
+      path_validation:{status:'valid',endpoint_kind:'cad_surface'} }] }
   const onOpenPrecision = vi.fn()
   render(<AppProviders><LeakPreviewPanel scene={scene} onOpenPrecision={onOpenPrecision} /></AppProviders>)
   const detection = detectLeakPreviewCandidates(scene, result)
@@ -599,6 +601,14 @@ it.each([true, false])('prepares ROI and the detected view-angle receiver (confi
   const receiver = workspaceStore.getState().receivers[0]
   expect(receiver.view_angles).toEqual({ axis: 'neg_z', horizontal_deg: 80, vertical_deg: 20, range_deg: 0, step_deg: .5 })
   expect(receiver.base_center).toEqual([30, 30, 10])
+  fireEvent.click(screen.getByRole('button', { name: '대표 Ray 펼치기' }))
+  fireEvent.click(screen.getByRole('button', { name: /Ray 1 ·/ }))
+  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  expect(workspaceStore.getState().receivers[0].width_mm).toBeCloseTo(14)
+  expect(workspaceStore.getState().receivers[0].height_mm).toBeCloseTo(11)
+  expect(workspaceStore.getState().receivers[0].observer_reference_path).toEqual([[30,30,10], canonical.center])
+  fireEvent.click(screen.getByRole('button', { name: '대표 경로' }))
+
   expect(workspaceStore.getState().emitters).toEqual(before.emitters)
   expect(workspaceStore.getState().materialAssignments).toEqual(before.materialAssignments)
   expect(workspaceStore.getState().rayTraceConfig).toEqual(before.config)
@@ -637,20 +647,7 @@ it.each([true, false])('prepares ROI and the detected view-angle receiver (confi
   expect(workspaceStore.getState().roiScopes).toHaveLength(1)
   expect(workspaceStore.getState().rayTraceConfig.receiver_diagnostics).toBe(confirmedOpening)
   expect(workspaceStore.getState().receivers.filter(item=>item.enabled)).toHaveLength(1)
-  fireEvent.click(screen.getByRole('button', { name: '영역 순방향 검증 준비' }))
-  const prepared = workspaceStore.getState()
-  const enabled = prepared.receivers.filter(item => item.enabled)
-  expect(enabled).toHaveLength(1)
-  expect(enabled[0]).toMatchObject({ receiver_type: 'rectangle', placement_mode: 'datum_plane' })
-  expect(enabled[0].view_angles).toBeUndefined()
-  expect(enabled[0].normal).toEqual(expect.arrayContaining(receiver.normal.map(value => expect.closeTo(value, 6))))
-  expect(prepared.emitters).toEqual(before.emitters)
-  expect(prepared.roiScopes.filter(scope => scope.active)).toMatchObject([{ detectionOnly: true }])
-  const areaRequest = buildRayTraceRequest({ scene, projectName: 'Area', emitters: prepared.emitters,
-    receivers: enabled, materialAssignments: prepared.materialAssignments, bsdfAssets: [asset],
-    transformRules: [], excludedComponentIds: [], deletedComponentIds: [], roiScopes: prepared.roiScopes, config: prepared.rayTraceConfig })
-  expect(areaRequest.analysis_roi).toMatchObject({ detection_only: true, face_indices: [] })
-  expect(areaRequest.roi_faces).toBeUndefined()
+  expect(screen.queryByRole('button', { name: '영역 순방향 검증 준비' })).toBeNull()
   expect(mocks.start).not.toHaveBeenCalled()
 })
 

@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
 import { hideLocalForwardRois, leakPreviewPointsInRoi } from '@/features/viewer/leak-preview-roi'
-import { candidateObservations, createObserverObservationIndex, highestObservedLuminance, representativeObservations, resolveDisplayedObserverPoint, resolveObserverPoint } from './observer-point-selection'
+import { createObserverObservationIndex, highestObservedLuminance, representativeObservations, resolveDisplayedObserverPoint, withObserverAreaFootprint } from './observer-point-selection'
 import { pointListGroups, type PointListGrouping } from './point-list-groups'
 import { filterLeakDisplay } from './leak-display-filter'
 import { LeakDisplayFilterControls } from './leak-display-filter-controls'
@@ -35,8 +35,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { NumberInput } from '@/components/ui/number-input'
 import { nextSpecId, rayObjectDisplayName } from '@/features/raytracing'
-import { buildRayTraceRequest, createDatumReceiver, distributeIntegerBudget, rotationFromPlaneAxes, LOCAL_FORWARD_EMITTER_ID, LOCAL_FORWARD_RECEIVER_ID } from '@/features/raytracing/ray-tracing-model'
-import { localForwardRoi } from './local-forward-emitter'
+import { buildRayTraceRequest, distributeIntegerBudget, LOCAL_FORWARD_EMITTER_ID, LOCAL_FORWARD_RECEIVER_ID } from '@/features/raytracing/ray-tracing-model'
 import { buildPrecisionPreviewConstraints } from '@/features/raytracing/precision-preview-constraints'
 import {
   groupRoiFacesByComponent,
@@ -534,8 +533,12 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
   const angleHighlightedCandidates = useMemo(() => new Set(previewPoints.filter(point =>
     highlight && isLeakPreviewPointHighlighted(point, highlight, null)).map(point => point.candidateId)), [previewPoints, highlight])
 
+  const buildPrecisionReceiver = (candidate: LeakPreviewCandidate, candidateIndex: number) =>
+    createCandidateReceiver(withObserverAreaFootprint(candidate, observerSummary, rawObservationIndex),
+      candidateIndex, scene, transformRules)
+
   const ensureCandidateReceiver = (candidate: LeakPreviewCandidate, candidateIndex: number) => {
-    const generated = createCandidateReceiver(candidate, candidateIndex, scene, transformRules)
+    const generated = buildPrecisionReceiver(candidate, candidateIndex)
     if (pathGuidance && candidate.observerEvidence && generated.observer_reference_path) {
       generated.path_guidance_percent = pathGuidancePercent
     }
@@ -582,69 +585,9 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
     }
   }
 
-  const prepareAreaForward = (candidate: LeakPreviewCandidate) => {
-    const view = candidate.observerEvidence
-    if (!scene || !view) return
-    if (!emitters.some(emitter => emitter.enabled && emitter.emitter_id !== LOCAL_FORWARD_EMITTER_ID)) {
-      setMessage('Ray Tracing에서 검증에 사용할 Emitter를 먼저 활성화하세요.')
-      return
-    }
-    const area = candidates.find(item => item.id === candidate.id) ?? candidate
-    const observations = candidateObservations(area.id, rawPoints, observerSummary, rawObservationIndex)
-      .filter(item => item.view.horizontal_deg === view.horizontalDeg && item.view.vertical_deg === view.verticalDeg)
-      .map(({ selection }) => resolveObserverPoint(area, selection, rawPoints, observerSummary, rawObservationIndex))
-    const anchor = observations[0]?.center ?? candidate.center
-    const uv = (axis: typeof candidate.uAxis) => {
-      const project = (point: typeof candidate.center) => point.reduce((sum, value, i) => sum + value * axis[i], 0)
-      let min = Infinity, max = -Infinity
-      for (const sample of observations) {
-        const evidence = sample?.observerEvidence
-        if (!sample || !evidence?.footprintCenter) continue
-        const middle = project(evidence.footprintCenter)
-        const size = Math.abs(project(sample.uAxis)) * (evidence.footprintWidthMm ?? sample.widthMm) +
-          Math.abs(project(sample.vAxis)) * (evidence.footprintHeightMm ?? sample.heightMm)
-        min = Math.min(min, middle - size / 2)
-        max = Math.max(max, middle + size / 2)
-      }
-      return Number.isFinite(min) ? { size: max - min, shift: (max + min) / 2 - project(anchor) } : null
-    }
-    const u = uv(candidate.uAxis), v = uv(candidate.vAxis)
-    const center = anchor.map((value, axis) =>
-      value + (u?.shift ?? 0) * candidate.uAxis[axis] + (v?.shift ?? 0) * candidate.vAxis[axis]) as typeof candidate.center
-    const index = (candidateIndices.get(candidate.id) ?? 0) + 1
-    const sized = createCandidateReceiver({ ...candidate, center, representativePath: undefined,
-      observerEvidence: { ...view, footprintCenter: center,
-        footprintWidthMm: u?.size ?? view.footprintWidthMm,
-        footprintHeightMm: v?.size ?? view.footprintHeightMm } }, index, scene, transformRules)
-    const receiverId = nextSpecId('receiver', receivers.map(item => item.receiver_id))
-    const receiver = {
-      ...createDatumReceiver(receiverId, sized.center, rotationFromPlaneAxes(sized.u_axis, sized.v_axis, sized.normal)),
-      display_name: `누광 영역 ${index} · ${view.horizontalDeg}° / ${view.verticalDeg}°`,
-      width_mm: sized.width_mm, height_mm: sized.height_mm, resolution: sized.resolution,
-    }
-    const clipBox = localForwardRoi(center, receiver)
-    for (const scope of workspaceStore.getState().roiScopes) {
-      if (scope.active) actions.setRoiScopeActive(scope.id, false)
-    }
-    actions.addRoiScope({ label: receiver.display_name, source: 'box', view: 'coordinate',
-      components: [], clipBox, detectionOnly: true,
-      observerView: { horizontalDeg: view.horizontalDeg, verticalDeg: view.verticalDeg, direction: view.direction },
-      point: { x: center[0], y: center[1], z: center[2] },
-    })
-    for (const other of receivers) {
-      if (other.enabled) actions.setReceiverEnabled(other.receiver_id, false)
-    }
-    actions.upsertReceiver(receiver)
-    if (emitters.some(emitter => emitter.emitter_id === LOCAL_FORWARD_EMITTER_ID && emitter.enabled)) {
-      actions.setEmitterEnabled(LOCAL_FORWARD_EMITTER_ID, false)
-    }
-    setMessage('검출 ROI · 일반 Receiver 준비 완료')
-    onOpenPrecision()
-  }
-
   const candidateValidationRequest = (candidate: LeakPreviewCandidate) => {
     if (!scene) throw new Error('CAD를 먼저 불러오세요.')
-    const receiver = createCandidateReceiver(candidate, 1, scene, transformRules)
+    const receiver = buildPrecisionReceiver(candidate, 1)
     const workspace = workspaceStore.getState()
     return buildRayTraceRequest({ scene, projectName: 'Preview 센서 검증', emitters: workspace.emitters.filter(emitter => emitter.emitter_id !== LOCAL_FORWARD_EMITTER_ID),
       receivers: [receiver], materialAssignments: workspace.materialAssignments, bsdfAssets: workspace.bsdfAssets,
@@ -868,13 +811,8 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, diagnosticsTarget }: 
           </CollapsibleSection> : null}
           {selectedCandidateId && !selectedCandidate && pointViewMode !== 'all' ? <div role="status" className="text-xs">표시 각도에 검출 경로 없음</div> : null}
           {selectedObservation && selectedCandidate ? <div role="status" className="text-xs">개별 관찰 표본 · {selectedCandidate?.representativePath?.length === 2 ? '직광' : '반사 경로'}</div> : null}
-          {selectedCandidate?.observerEvidence ? <div className="flex items-center gap-1">
-            <Button size="sm" disabled={previewInputsChanged || isRunning || validatingCandidateId !== null}
-              onClick={() => prepareAreaForward(selectedCandidate)}>영역 순방향 검증 준비</Button>
-            <HelpTooltip label="영역 순방향 도움말">선택한 영역과 각도의 관찰 셀을 일반 Receiver로 덮습니다. 대표 Ray를 선택하면 해당 관찰 각도를 사용하며 같은 각도의 다른 경로도 함께 검증합니다. 기존 ROI와 Receiver는 해제하고 새 검출 ROI와 Receiver를 활성화합니다. 전체 CAD와 현재 활성 광원을 사용합니다.</HelpTooltip>
-          </div> : null}
           <div className="grid grid-cols-2 gap-1.5">
-            <div className="flex items-center gap-1"><Button className="flex-1" size="sm" disabled={previewInputsChanged || !selectedCandidate || isRunning || validatingCandidateId !== null} onClick={() => { if (selectedCandidate) createRoi(selectedCandidate) }}>정밀해석 준비</Button><HelpTooltip label="정밀해석 준비 도움말">ROI는 검출 영역에 좌우·상하 30 mm 여유를 두고 저장된 경로를 포함합니다. CAD 전체를 추적하고 ROI로 발광면을 절단합니다. 총광속은 남은 발광면적에 비례해 해석 시 계산합니다. Receiver는 관찰 셀에 각 5 mm 여유를 두고 수광면 전체 범위의 CAD에서 1 mm 띄워 생성합니다. Emitter의 Target Aim과 Receiver 크기는 정밀해석에서 편집할 수 있습니다.</HelpTooltip></div>
+            <div className="flex items-center gap-1"><Button className="flex-1" size="sm" disabled={previewInputsChanged || !selectedCandidate || isRunning || validatingCandidateId !== null} onClick={() => { if (selectedCandidate) createRoi(selectedCandidate) }}>정밀해석 준비</Button><HelpTooltip label="정밀해석 준비 도움말">ROI는 검출 영역에 좌우·상하 30 mm 여유를 두고 저장된 경로를 포함합니다. CAD 전체를 추적하고 ROI로 발광면을 절단합니다. 총광속은 남은 발광면적에 비례해 해석 시 계산합니다. Receiver는 선택 후보의 같은 검사 각도에서 검출된 모든 관찰 셀을 감싸고 사방에 5 mm 여유를 두며, 수광면 전체 범위의 CAD에서 1 mm 띄워 생성합니다. Emitter의 Target Aim과 Receiver 크기는 정밀해석에서 편집할 수 있습니다.</HelpTooltip></div>
             <Button size="sm" variant="outline" disabled={!selectedCandidate?.observerEvidence || comparisonCaseCount < 2 || isRunning || !samePreviewSignature(runSignature, previewInputSignature)} onClick={() => setCaseComparison(true)}>Case 비교</Button>
             {selectedCandidate?.observerEvidence && selectedCandidate.representativePath && <div className="col-span-2 flex items-center gap-2 text-xs">
               <label className="flex items-center gap-1"><input type="checkbox" checked={pathGuidance} disabled={previewInputsChanged || isRunning} onChange={event => setPathGuidance(event.currentTarget.checked)} />경로 유도</label>

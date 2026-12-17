@@ -73,6 +73,44 @@ export function resolveObserverPoint(candidate: LeakPreviewCandidate | undefined
       directCount: cell.direct_count, reflectedCount: cell.reflected_count } }
 }
 
+/** Size the receiver from raw cells while retaining the selected path and angle. */
+export function withObserverAreaFootprint(candidate: LeakPreviewCandidate, summary: ObserverProbeSummary | null,
+  index: ObserverObservationIndex): LeakPreviewCandidate {
+  const evidence = candidate.observerEvidence
+  const observations = index.get(candidate.id)
+  if (!evidence || !summary || !observations?.size) return candidate
+  const { horizontalDeg, verticalDeg } = evidence
+  const angles: [number, number] = [horizontalDeg, verticalDeg]
+  const origin = evidence.footprintCenter ?? evidence.receiverCenter
+  const axes = [candidate.uAxis, candidate.vAxis]
+  const bounds = axes.map(() => ({ min: Infinity, max: -Infinity }))
+  const dot = (a: Vec3, b: Vec3) => a.reduce((sum, value, i) => sum + value * b[i], 0)
+  for (const cell of summary.cells) {
+    const view = summary.views[cell.view_index]
+    const endpoint = cell.representative_path?.at(-2)
+    if (cell.path_validation?.status !== 'valid' || !endpoint ||
+      view?.horizontal_deg !== horizontalDeg || view.vertical_deg !== verticalDeg ||
+      !observations.has(key(endpoint, angles))) continue
+    const resolution = view.grid_resolution ?? [summary.settings.resolution, summary.settings.resolution]
+    const [width, height] = view.spacing_mm
+    const offset = view.observer_center.map((value, i) => value - origin[i] +
+      view.u_axis[i] * (cell.column + .5 - resolution[0] / 2) * width +
+      view.v_axis[i] * (cell.row + .5 - resolution[1] / 2) * height) as Vec3
+    axes.forEach((axis, i) => {
+      const center = dot(offset, axis)
+      const halfSize = (Math.abs(dot(view.u_axis, axis)) * width + Math.abs(dot(view.v_axis, axis)) * height) / 2
+      bounds[i].min = Math.min(bounds[i].min, center - halfSize)
+      bounds[i].max = Math.max(bounds[i].max, center + halfSize)
+    })
+  }
+  const [u, v] = bounds
+  if (!Number.isFinite(u.min) || !Number.isFinite(v.min)) return candidate
+  const footprintCenter = origin.map((value, i) => value + (u.min + u.max) / 2 * candidate.uAxis[i] +
+    (v.min + v.max) / 2 * candidate.vAxis[i]) as Vec3
+  return { ...candidate, observerEvidence: { ...evidence, footprintCenter,
+    footprintWidthMm: u.max - u.min, footprintHeightMm: v.max - v.min } }
+}
+
 /** Resolve the clicked sample, or the strongest visible sample at the displayed angle. */
 export function resolveDisplayedObserverPoint(candidate: LeakPreviewCandidate | undefined, selection: ObserverPointSelection | null,
   points: LeakPreviewPoint[], summary: ObserverProbeSummary | null, index: ObserverObservationIndex,
