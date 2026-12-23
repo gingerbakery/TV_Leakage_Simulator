@@ -53,6 +53,8 @@ export interface EmitterSpec {
   gaussian_sigma_deg: number
   power_mode: EmitterPowerMode
   power_lumen: number
+  /** For total power, interpret the value on the ROI-clipped emitting surface. */
+  roi_power_reference?: 'clipped_surface'
   power_density_lm_per_m2: number
   /** SET/screen luminance input. Optional for older saved projects. */
   luminance_nit?: number

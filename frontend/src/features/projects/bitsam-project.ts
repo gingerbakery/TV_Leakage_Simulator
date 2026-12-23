@@ -455,6 +455,7 @@ function isEmitterSpec(value: unknown): value is EmitterSpec {
     isFiniteNumber(value.gaussian_sigma_deg) &&
     isOneOf(value.power_mode, ['set_luminance', 'total', 'power_per_area']) &&
     isFiniteNumber(value.power_lumen) &&
+    (value.roi_power_reference === undefined || value.roi_power_reference === 'clipped_surface') &&
     isFiniteNumber(value.power_density_lm_per_m2) &&
     (value.luminance_nit === undefined ||
       isFiniteNumber(value.luminance_nit)) &&

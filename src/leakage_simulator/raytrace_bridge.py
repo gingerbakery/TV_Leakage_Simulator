@@ -256,7 +256,8 @@ def build_direct_trace_input(
                 normalized.update(emitter_type="face", normal_mode="custom", custom_normal=scope["virtual_normal"],
                     surface_construction="rectangular_fit", polygon_vertices=[])
             # Cropping must not concentrate the entire original lamp power.
-            if normalized.get("power_mode", "total") == "total":
+            if (normalized.get("power_mode", "total") == "total"
+                    and normalized.get("roi_power_reference") != "clipped_surface"):
                 normalized["power_lumen"] = float(normalized.get("power_lumen", 1.))*scope["fraction"]
         normalized.pop("source_component_ids", None)
         emitter_payloads.append(normalized)

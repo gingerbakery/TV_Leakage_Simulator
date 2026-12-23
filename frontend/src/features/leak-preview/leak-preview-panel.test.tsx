@@ -34,12 +34,66 @@ function openPreviewSection(title: string) {
   if (button) fireEvent.click(button)
 }
 
+function confirmPreparation(button = screen.getByRole('button', { name: '정밀해석 준비' })) {
+  fireEvent.click(button)
+  fireEvent.click(within(screen.getByRole('dialog', { name: '정밀해석 준비 설정' })).getByRole('button', { name: '생성' }))
+}
+
 it('keeps settings and report details collapsed on entry', () => {
   render(<AppProviders><LeakPreviewPanel scene={createSceneFixture()} onOpenPrecision={() => undefined} /></AppProviders>)
   for (const title of ['광원 설정', '관찰 방향', '관찰 설정', 'Preview Report', '대표 Ray 선택']) {
     expect(screen.getByRole('button', { name: `${title} 펼치기` }).getAttribute('aria-expanded')).toBe('false')
   }
   expect(screen.getByLabelText('Preview 실행 상태')).toBeTruthy()
+})
+
+it('previews manual Receiver settings and copies the existing Emitter with a picked Target', () => {
+  const scene = createSceneFixture()
+  const saved = createSavedLeakPreviewFixture()
+  const actions = workspaceStore.getState().actions
+  const original = createDatumEmitter('original-plane', [0, 0, 0], [0, 0, 0])
+  const onOpenPrecision = vi.fn()
+  actions.upsertEmitter(original)
+  render(<AppProviders><LeakPreviewPanel scene={scene} onOpenPrecision={onOpenPrecision} /></AppProviders>)
+  act(() => {
+    const store = leakPreviewStore.getState()
+    store.setSourceEmitters([original.emitter_id])
+    store.setDetection(saved.result, saved.points, saved.candidates)
+    store.selectCandidate(saved.candidates[0].id)
+  })
+  openPreviewSection('대표 Ray 선택')
+  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  const panel = within(screen.getByRole('dialog', { name: '정밀해석 준비 설정' }))
+  fireEvent.change(panel.getByRole('combobox', { name: 'Receiver 배치' }), { target: { value: 'manual' } })
+  for (const [name, value] of [['중심 (mm) X', '90'], ['거리 Δ (mm)', '5'], ['Tilt (°) X', '-60'],
+    ['Acceptance (°)', '20'], ['폭 (mm)', '3'], ['높이 (mm)', '4'], ['픽셀 (mm)', '.2']]) {
+    fireEvent.change(panel.getByRole('spinbutton', { name }), { target: { value } })
+  }
+  expect(workspaceStore.getState().placementPreviewReceiver).toMatchObject({
+    width_mm: 3, height_mm: 4, resolution: [15, 20], acceptance_angle_deg: 20,
+  })
+  expect(workspaceStore.getState().placementPreviewReceiver?.tilt_xyz_deg[0]).toBe(-60)
+  fireEvent.click(panel.getByRole('checkbox', { name: 'Target Aim' }))
+  expect(Number(panel.getByRole<HTMLInputElement>('spinbutton', { name: 'Target 폭 (mm)' }).value)).toBe(10)
+  fireEvent.click(panel.getByRole('button', { name: 'Surface 선택' }))
+  expect(workspaceStore.getState().datumFacePickArmed).toBe(true)
+  act(() => actions.setDatumFacePickResult({ center: { x: 2, y: 3, z: 10 }, normal: { x: 0, y: 0, z: 1 }, faceIds: [0] }))
+  fireEvent.change(panel.getByRole('combobox', { name: 'Target 형상' }), { target: { value: 'circle' } })
+  fireEvent.change(panel.getByRole('spinbutton', { name: 'Target 지름 (mm)' }), { target: { value: '8' } })
+  fireEvent.click(panel.getByRole('button', { name: '생성' }))
+  const confirm = panel.queryByRole('button', { name: '경고 확인 후 생성' })
+  if (confirm) fireEvent.click(confirm)
+  const state = workspaceStore.getState()
+  expect(onOpenPrecision).toHaveBeenCalledOnce()
+  expect(state.roiScopes[0]?.emissionOnly).toBe(true)
+  expect(state.receivers[0]).toMatchObject({ width_mm: 3, height_mm: 4, resolution: [15, 20], acceptance_angle_deg: 20 })
+  expect(state.receivers[0].view_angles).toBeUndefined()
+  expect(state.emitters.find(emitter => emitter.emitter_id === original.emitter_id)).toMatchObject({ enabled: false })
+  expect(state.emitters.find(emitter => emitter.enabled)).toMatchObject({
+    emitter_type: 'datum_plane', center: original.center, power_mode: original.power_mode,
+    aim: { shape: 'circle', center: [2, 3, 10], radius_mm: 4 },
+  })
+  expect(state.placementPreviewReceiver).toBeNull()
 })
 
 it('exports the stored Preview workbook and delegates BITSAM saving from the report', () => {
@@ -100,8 +154,8 @@ it('prepares the candidate with existing emitters and removes local forward prep
   expect(screen.queryByRole('button', { name: '국부 순방향 준비' })).toBeNull()
   openPreviewSection('대표 Ray 선택')
   const prepare = screen.getByRole('button', { name: '정밀해석 준비' })
-  fireEvent.click(prepare)
-  fireEvent.click(prepare)
+  confirmPreparation(prepare)
+  confirmPreparation(prepare)
   const state = workspaceStore.getState()
   expect(onOpenPrecision).toHaveBeenCalledTimes(2)
   expect(leakPreviewStore.getState().result).toBe(saved.result)
@@ -132,7 +186,7 @@ it('prepares a second point from the retained Preview after the completed job re
     preview.selectCandidate(saved.candidates[0].id)
   })
   openPreviewSection('대표 Ray 선택')
-  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  confirmPreparation()
   expect(onOpenPrecision).toHaveBeenCalledTimes(1)
   firstView.unmount()
   act(() => {
@@ -146,7 +200,7 @@ it('prepares a second point from the retained Preview after the completed job re
   openPreviewSection('대표 Ray 선택')
   const prepare = screen.getByRole<HTMLButtonElement>('button', { name: '정밀해석 준비' })
   expect(prepare.disabled).toBe(false)
-  fireEvent.click(prepare)
+  confirmPreparation(prepare)
   expect(onOpenPrecision).toHaveBeenCalledTimes(2)
   expect(leakPreviewStore.getState().selectedCandidateId).toBe(second.id)
 })
@@ -164,7 +218,7 @@ it('prepares both Face emission directions and preserves an edited Aim on repeat
   })
   openPreviewSection('대표 Ray 선택')
   const prepare = screen.getByRole('button', { name: '정밀해석 준비' })
-  fireEvent.click(prepare)
+  confirmPreparation(prepare)
   const [forward, reverse] = workspaceStore.getState().emitters
   expect(forward).toMatchObject({ face_indices: [0], emission_direction: 'forward', power_mode: 'total', power_lumen: .5 })
   expect(reverse).toMatchObject({ face_indices: [0], emission_direction: 'reverse', power_mode: 'total', power_lumen: .5 })
@@ -172,7 +226,7 @@ it('prepares both Face emission directions and preserves an edited Aim on repeat
     v_axis: [0, 1, 0], width_mm: 1, height_mm: 1, radius_mm: 1, show_in_viewer: true,
     distribution: 'uniform_solid_angle', power_reference: 'aim_region', sphere_upper_deg: 5, sphere_lower_deg: 15 } as const
   act(() => actions.upsertEmitter({ ...forward, aim: { ...aim, center: [...aim.center], u_axis: [...aim.u_axis], v_axis: [...aim.v_axis] } }))
-  fireEvent.click(prepare)
+  confirmPreparation(prepare)
   expect(workspaceStore.getState().emitters).toHaveLength(2)
   expect(workspaceStore.getState().emitters.find(emitter => emitter.emitter_id === forward.emitter_id)?.aim).toEqual(aim)
 })
@@ -709,7 +763,7 @@ it.each([true, false])('prepares ROI and the detected view-angle receiver (confi
   expect(leakPreviewStore.getState().cameraViewRequest?.candidate ?? null).toBeNull()
   expect(screen.queryByRole('button', { name: '검출 시야각 보기' })).toBeNull()
   openPreviewSection('대표 Ray 선택')
-  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  confirmPreparation()
   expect(onOpenPrecision).toHaveBeenCalledOnce()
   expect(workspaceStore.getState().roiScopes).toHaveLength(1)
   expect(workspaceStore.getState().receivers).toHaveLength(1)
@@ -717,7 +771,7 @@ it.each([true, false])('prepares ROI and the detected view-angle receiver (confi
   expect(receiver.view_angles).toEqual({ axis: 'neg_z', horizontal_deg: 80, vertical_deg: 20, range_deg: 0, step_deg: .5 })
   expect(receiver.base_center).toEqual([30, 30, 10])
   fireEvent.click(screen.getByRole('button', { name: /Ray 1 ·/ }))
-  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  confirmPreparation()
   expect(workspaceStore.getState().receivers[0].width_mm).toBeCloseTo(14)
   expect(workspaceStore.getState().receivers[0].height_mm).toBeCloseTo(11)
   expect(workspaceStore.getState().receivers[0].observer_reference_path).toEqual([[30,30,10], canonical.center])
@@ -741,23 +795,23 @@ it.each([true, false])('prepares ROI and the detected view-angle receiver (confi
       view_angles: { ...receiver.view_angles!, range_deg: 2 },
     })
   })
-  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  confirmPreparation()
   expect(workspaceStore.getState().receivers).toHaveLength(2)
   expect(workspaceStore.getState().receivers.filter((item) => item.enabled).map((item) => item.receiver_id)).toEqual([receiver.receiver_id])
   expect(workspaceStore.getState().receivers.find((item) => item.receiver_id === receiver.receiver_id)).toEqual(receiver)
   expect(workspaceStore.getState().receivers.find((item) => item.receiver_id === competing.receiver_id)).toEqual({ ...competing, enabled: false })
   fireEvent.click(screen.getByRole('checkbox', { name: '경로 유도' }))
   fireEvent.change(screen.getByRole('spinbutton', { name: '경로 유도 비중 (%)' }), { target: { value: '25' } })
-  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  confirmPreparation()
   expect(workspaceStore.getState().receivers.find(item => item.receiver_id === receiver.receiver_id)?.path_guidance_percent).toBe(25)
   fireEvent.click(screen.getByRole('checkbox', { name: '경로 유도' }))
-  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  confirmPreparation()
   expect(workspaceStore.getState().receivers.find(item => item.receiver_id === receiver.receiver_id)?.path_guidance_percent).toBeUndefined()
   expect(screen.queryByRole('button', { name: '시야각 Receiver 생성' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'ROI·Receiver 생성' })).toBeNull()
   expect(screen.queryByRole('checkbox', { name: '순방향 진단' })).toBeNull()
   act(() => actions.setRayTraceConfig({ ...workspaceStore.getState().rayTraceConfig, receiver_diagnostics: confirmedOpening }))
-  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  confirmPreparation()
   expect(workspaceStore.getState().roiScopes).toHaveLength(1)
   expect(workspaceStore.getState().rayTraceConfig.receiver_diagnostics).toBe(confirmedOpening)
   expect(workspaceStore.getState().receivers.filter(item=>item.enabled)).toHaveLength(1)
@@ -1125,7 +1179,7 @@ it('prepares a candidate without showing exit-estimation metadata', () => {
   openPreviewSection('위치별 검출점')
   fireEvent.click(screen.getByRole('article', { name: 'Point1' }))
   openPreviewSection('대표 Ray 선택')
-  fireEvent.click(screen.getByRole('button', { name: '정밀해석 준비' }))
+  confirmPreparation()
   const [x, y, z] = candidate.center
   expect(workspaceStore.getState().roiScopes).toMatchObject([{ point: { x, y, z } }])
   expect(workspaceStore.getState().receivers).toHaveLength(1)

@@ -32,6 +32,15 @@ def setup():
 
 
 class RoiEmissionDetectionTests(unittest.TestCase):
+    def test_total_power_can_reference_the_clipped_surface(self):
+        scene, payload = setup()
+        payload["analysis_roi"].update(emission_only=True, face_indices=[])
+        payload["emitters"][0]["roi_power_reference"] = "clipped_surface"
+        trace = build_direct_trace_input(scene, payload)
+        self.assertAlmostEqual(trace.emitters[0].power_lumen, 100.)
+        self.assertAlmostEqual(sum(trace.mesh.area(i) for i in trace.emitters[0].face_indices), 4.)
+        self.assertFalse(trace.analysis_roi["detection_boxes"])
+
     def test_detection_only_keeps_source_and_filters_receiver_hits(self):
         scene, payload = setup()
         payload["analysis_roi"].update(detection_only=True, face_indices=[])

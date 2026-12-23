@@ -238,6 +238,7 @@ class EmitterSpec:
     gaussian_sigma_deg: float = 12.0
     power_mode: str = "total"
     power_lumen: float = 1.0
+    roi_power_reference: Optional[str] = None
     power_density_lm_per_m2: float = 100.0
     luminance_nit: float = 500.0
     center: Optional[Vec3] = None
@@ -344,6 +345,10 @@ class EmitterSpec:
             self.custom_normal = normalize_vec3(self.custom_normal, "custom_normal")
         self.gaussian_sigma_deg = require_positive(self.gaussian_sigma_deg, "gaussian_sigma_deg")
         self.power_lumen = require_non_negative(self.power_lumen, "power_lumen")
+        if self.roi_power_reference is not None:
+            self.roi_power_reference = require_choice(
+                self.roi_power_reference, "roi_power_reference", {"clipped_surface"}
+            )
         self.power_density_lm_per_m2 = require_non_negative(
             self.power_density_lm_per_m2,
             "power_density_lm_per_m2",
@@ -394,7 +399,10 @@ class EmitterSpec:
         return area
 
     def to_dict(self) -> Dict:
-        return asdict(self)
+        payload = asdict(self)
+        if self.roi_power_reference is None:
+            payload.pop("roi_power_reference")
+        return payload
 
     @classmethod
     def from_dict(cls, payload: Dict) -> "EmitterSpec":

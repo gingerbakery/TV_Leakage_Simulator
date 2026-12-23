@@ -1,4 +1,7 @@
 import { createPortal } from 'react-dom'
+import { buildFrontCorner, frontCornerEmitterId, frontCornerLabel, frontCornerReceiverId } from './front-corner'
+import { createLeakPreviewPointTransform } from './leak-preview-geometry'
+import { PrecisionPreparation } from './precision-preparation'
 import { cadExportFilename } from '@/lib/cad-export-filename'
 import { leakPreviewPointsInRoi, precisionPreviewRoiLabel, previewDisplayRois } from '@/features/viewer/leak-preview-roi'
 import { createObserverObservationIndex, highestObservedLuminance, representativeObservations, resolveDisplayedObserverPoint, withObserverAreaFootprint } from './observer-point-selection'
@@ -24,6 +27,8 @@ import {
   apiClient,
   apiQueryKeys,
   type ScenePayload,
+  type EmitterAimSpec,
+  type ReceiverSpec,
   type RayTraceRequest,
   useRayTraceJobQuery,
   useStartRayTraceMutation,
@@ -62,6 +67,8 @@ import {
   type LeakPreviewQuality,
 } from './leak-preview-model'
 import { leakPreviewStore, snapshotLeakPreviewProjectState, useLeakPreviewStore } from './leak-preview-store'
+
+const precisionAimId = (sourceId: string) => `precision_aim_${sourceId}`
 
 interface LeakPreviewPanelProps {
   scene?: ScenePayload
@@ -120,6 +127,10 @@ const previewDirectionOptions: Array<{ id: LeakPreviewDirection; label: string; 
 ]
 
 export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagnosticsTarget }: LeakPreviewPanelProps) {
+  const [cornerSelected, setCornerSelected] = useState(false)
+  const [cornerSize, setCornerSize] = useState(50)
+  const [cornerFeedback, setCornerFeedback] = useState<{ text: string; warning: boolean } | null>(null)
+  const [precisionDraft, setPrecisionDraft] = useState<{ caseId: string | null; candidate: LeakPreviewCandidate; receiver: ReceiverSpec } | null>(null)
   const [caseComparison, setCaseComparison] = useState(false)
   const comparisonCaseCount = useWorkspaceStore(state => state.cadCases.length)
   const pointViewMode = useLeakPreviewStore(state => state.pointViewMode)
@@ -320,7 +331,13 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
   const isPreparing = job?.status === 'running' && job.phase === 'preparing'
   const isFinalizing = job?.status === 'running' &&
     (job.phase === 'aggregating' || job.phase === 'serializing')
-  const availableEmitters = emitters.filter((emitter) => emitter.enabled && emitter.emitter_id !== LOCAL_FORWARD_EMITTER_ID)
+  const activeEmitterIds = new Set(emitters.filter(emitter => emitter.enabled).map(emitter => emitter.emitter_id))
+  const availableEmitters = emitters.flatMap(emitter => {
+    if (emitter.emitter_id === LOCAL_FORWARD_EMITTER_ID || emitter.emitter_id.startsWith('precision_aim_')) return []
+    if (emitter.enabled) return [emitter]
+    // Precision temporarily enables the aimed copy in place of the Preview source.
+    return activeEmitterIds.has(precisionAimId(emitter.emitter_id)) ? [{ ...emitter, enabled: true }] : []
+  })
   const selectedEmitters = availableEmitters.filter((emitter) => sourceEmitterIds.includes(emitter.emitter_id))
   const hasPreviewSource = sourceMode === 'emitters'
     ? selectedEmitters.length > 0 && selectedEmitters.length === sourceEmitterIds.length
@@ -553,9 +570,8 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
     createCandidateReceiver(withObserverAreaFootprint(candidate, observerSummary, rawObservationIndex),
       candidateIndex, scene, transformRules)
 
-  const ensureCandidateReceiver = (candidate: LeakPreviewCandidate, candidateIndex: number) => {
-    const generated = buildPrecisionReceiver(candidate, candidateIndex)
-    if (pathGuidance && candidate.observerEvidence && generated.observer_reference_path) {
+  const ensureCandidateReceiver = (candidate: LeakPreviewCandidate, generated: ReceiverSpec, aim?: EmitterAimSpec) => {
+    if (!aim && pathGuidance && candidate.observerEvidence && generated.observer_reference_path) {
       generated.path_guidance_percent = pathGuidancePercent
     }
     const existing = receivers.find((receiver) => receiver.receiver_id !== LOCAL_FORWARD_RECEIVER_ID && receiver.reference_mode === 'leak_preview_candidate' &&
@@ -578,21 +594,37 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
     return receiver
   }
 
-  const ensurePrecisionEmitters = () => {
-    if (!scene || !hasPreviewSource) return
+  const precisionSources = () => {
+    if (!scene || !hasPreviewSource) return []
     const budget = Math.max(100_000, rayTraceConfig.ray_count)
-    const sources = sourceMode === 'emitters' ? selectedEmitters : createPreviewCadEmitters(
+    return sourceMode === 'emitters' ? selectedEmitters : createPreviewCadEmitters(
       scene, sourceFaceIds, sourceMode === 'body' ? sourceComponentIds : [], budget)
+  }
+
+  const ensurePrecisionEmitters = (aim?: EmitterAimSpec) => {
+    const sources = precisionSources()
+    if (!sources.length) return
+    const budget = Math.max(100_000, rayTraceConfig.ray_count)
     const rays = distributeIntegerBudget(budget, sources.map(source => source.ray_count))
     const activeIds = new Set<string>()
     for (const [index, source] of sources.entries()) {
       const id = sourceMode === 'emitters' ? source.emitter_id : `preview_emitter_${String(index + 1).padStart(3, '0')}`
-      activeIds.add(id)
+      const aimedId = aim ? precisionAimId(id) : id
+      activeIds.add(aimedId)
+      if (aim) {
+        actions.upsertEmitter({ ...source, emitter_id: aimedId, enabled: true, visible: true, aim,
+          array_group_id: null, array_index: null, array_power_basis: null,
+          ray_count: sourceMode === 'emitters' ? source.ray_count : rays[index] })
+        continue
+      }
       const existing = emitters.find(emitter => emitter.emitter_id === id)
       const sameSurface = existing &&
         JSON.stringify(existing.face_indices) === JSON.stringify(source.face_indices) &&
         JSON.stringify(existing.source_component_ids) === JSON.stringify(source.source_component_ids)
-      if (sourceMode === 'emitters') continue
+      if (sourceMode === 'emitters') {
+        if (existing && !existing.enabled) actions.setEmitterEnabled(id, true)
+        continue
+      }
       actions.upsertEmitter({ ...(sameSurface ? existing : source),
         emitter_id: id, ray_count: rays[index], enabled: true })
     }
@@ -643,7 +675,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
     } finally { setValidatingCandidateId(null) }
   }
 
-  const createRoi = (candidate: LeakPreviewCandidate) => {
+  const createRoi = (candidate: LeakPreviewCandidate, receiverDraft: ReceiverSpec, aim?: EmitterAimSpec) => {
     if (!scene) return
     const candidateIndex = (candidateIndices.get(candidate.id) ?? 0) + 1
     const view = candidate.observerEvidence
@@ -691,7 +723,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
       } : undefined,
       point: { x: localPoint[0], y: localPoint[1], z: localPoint[2] },
     })
-    const receiver = ensureCandidateReceiver(candidate, candidateIndex)
+    const receiver = ensureCandidateReceiver(candidate, { ...receiverDraft }, aim)
     for (const other of receivers) {
       if (other.receiver_id !== receiver.receiver_id && other.enabled) actions.setReceiverEnabled(other.receiver_id, false)
     }
@@ -699,7 +731,8 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
     if (emitters.some(emitter => emitter.emitter_id === LOCAL_FORWARD_EMITTER_ID && emitter.enabled)) {
       actions.setEmitterEnabled(LOCAL_FORWARD_EMITTER_ID, false)
     }
-    ensurePrecisionEmitters()
+    ensurePrecisionEmitters(aim)
+    setPrecisionDraft(null)
     setMessage('정밀해석 설정을 준비했습니다.')
     onOpenPrecision()
   }
@@ -825,6 +858,41 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
         savedResult: workspace.restoredRayTraceResult ?? activeCase?.latestResult ?? null },
     }
   }, apiClient))
+
+  const prepareFrontCorner = () => {
+    if (!scene) return
+    const state = workspaceStore.getState()
+    try {
+      const result = buildFrontCorner({
+        scene, materials: state.materialAssignments, roiSize: cornerSize,
+        excluded: [...state.excludedComponentIds, ...state.deletedComponentIds],
+        transform: createLeakPreviewPointTransform(scene, state.transformRules),
+      })
+      if (!result.roi.components.length) throw new Error('ROI 안에 해석할 CAD 면이 없습니다.')
+      for (const scope of state.roiScopes) {
+        if (scope.scopeId === frontCornerLabel) actions.removeRoiScope(scope.id)
+        else if (scope.active) actions.setRoiScopeActive(scope.id, false)
+      }
+      for (const emitter of state.emitters) {
+        if (emitter.enabled && emitter.emitter_id !== frontCornerEmitterId) actions.setEmitterEnabled(emitter.emitter_id, false)
+      }
+      for (const receiver of state.receivers) {
+        if (receiver.enabled && receiver.receiver_id !== frontCornerReceiverId) actions.setReceiverEnabled(receiver.receiver_id, false)
+      }
+      actions.addRoiScope(result.roi)
+      actions.upsertEmitter(result.emitter)
+      actions.upsertReceiver(result.receiver)
+      const warning = result.interference.length > 0
+      setCornerFeedback({
+        warning,
+        text: warning ? `Receiver 간섭 확인 필요 · ${result.interference.join(', ')}` : 'ROI · Emitter · Receiver 생성 완료',
+      })
+    } catch (error) {
+      setCornerFeedback({ text: error instanceof Error ? error.message : String(error), warning: true })
+    }
+  }
+  const hasFrontCorner = emitters.some(emitter => emitter.emitter_id === frontCornerEmitterId) &&
+    receivers.some(receiver => receiver.receiver_id === frontCornerReceiverId)
 
   if (!scene) {
     return (
@@ -963,7 +1031,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
       }>
         <div className="grid grid-cols-3 gap-1.5">
           {previewDirectionOptions.map((option) => {
-            const selected = directions.includes(option.id)
+            const selected = directions.includes(option.id) && !cornerSelected
             return (
               <Button
                 key={option.id}
@@ -971,13 +1039,31 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
                 variant={selected ? 'default' : 'outline'}
                 aria-pressed={selected}
                 disabled={isRunning}
-                onClick={() => toggleDirection(option.id)}
+                onClick={() => { setCornerSelected(false); toggleDirection(option.id) }}
               >
                 {option.label} <span className="text-[10px] opacity-70">{option.axis}</span>
               </Button>
             )
           })}
+          <Button size="sm" className="col-span-3" variant={cornerSelected ? 'default' : 'outline'}
+            aria-pressed={cornerSelected} disabled={isRunning} onClick={() => setCornerSelected(true)}>
+            {frontCornerLabel}
+          </Button>
         </div>
+        {cornerSelected ? <div className="mt-2 space-y-2">
+          <div className="flex items-center gap-2 text-xs">
+            <label className="flex items-center gap-2">ROI 한 변 (mm)
+              <NumberInput aria-label="코너 ROI 한 변 (mm)" className="h-8 w-24 rounded border border-border px-2"
+                value={cornerSize} min={1} onValueChange={setCornerSize} />
+            </label>
+            <HelpTooltip label="정면 코너 도움말">DP와 Cell에 재질을 지정하세요. STEP +Y가 상단, +Z가 정면, +X가 우측입니다. ROI로 DP 발광면을 자르고 전체 CAD에서 광선을 추적합니다. 생성 시 기존 ROI와 광원·Receiver를 비활성화합니다. 재생성하면 코너의 수동 수정값을 교체합니다. Ray Tracing에서 Emitter·Aim·Receiver를 편집할 수 있습니다.</HelpTooltip>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={isRunning} onClick={prepareFrontCorner}>{hasFrontCorner ? '재생성' : '자동 생성'}</Button>
+            {hasFrontCorner ? <Button size="sm" variant="outline" onClick={onOpenPrecision}>정밀해석 편집</Button> : null}
+          </div>
+          {cornerFeedback ? <div className="text-xs" role={cornerFeedback.warning ? 'alert' : 'status'}>{cornerFeedback.text}</div> : null}
+        </div> : null}
       </CollapsibleSection>
       <CollapsibleSection title="관찰 설정" defaultOpen={false}>
         {detectionMode === 'escape_directions' ? <div className="space-y-2 rounded-lg border border-border p-2">
@@ -1071,7 +1157,7 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
             <StopCircle /> Preview Stop
           </Button>
         ) : (
-          <Button className="w-full" disabled={isRunning || !hasPreviewSource || (detectionMode === 'escape_directions' && observer.enabled && observerPlan.error !== null)} onClick={() => void runPreview()}>
+          <Button className="w-full" disabled={cornerSelected || isRunning || !hasPreviewSource || (detectionMode === 'escape_directions' && observer.enabled && observerPlan.error !== null)} onClick={() => void runPreview()}>
             <Play /> {canResumePreview ? '휘도 역추적 이어 실행' : observerPlan.fullDetail && observer.enabled ? '전체 정밀 검색 시작' : 'Run Leak Preview'}
           </Button>
         )}
@@ -1315,8 +1401,21 @@ export function LeakPreviewPanel({ scene, onOpenPrecision, onSaveProject, diagno
             </div> : null}
           {precisionPreparationBlock ? <div role="status" className="text-xs">{precisionPreparationBlock}</div> : null}
           {selectedObservation && selectedCandidate ? <div role="status" className="text-xs">개별 관찰 표본 · {selectedCandidate?.representativePath?.length === 2 ? '직광' : '반사 경로'}</div> : null}
+          {precisionDraft && precisionDraft.caseId === activeCadCaseId && precisionDraft.candidate.id === selectedCandidate?.id &&
+            precisionPreparationBlock === null ? <PrecisionPreparation receiver={precisionDraft.receiver}
+              path={precisionDraft.candidate.representativePath} scene={scene} emitters={precisionSources()}
+              transform={createLeakPreviewPointTransform(scene, transformRules)}
+              clipBox={candidatePrecisionRoi(scene, precisionDraft.candidate, transformRules)}
+              excluded={new Set([...excludedComponentIds, ...deletedComponentIds])} epsilon={rayTraceConfig.epsilon_mm}
+              onCancel={() => setPrecisionDraft(null)}
+              onApply={(receiver, aim) => createRoi(precisionDraft.candidate, receiver, aim)} /> : null}
           <div className="grid grid-cols-2 gap-1.5">
-            <div className="flex items-center gap-1"><Button className="flex-1" size="sm" disabled={precisionPreparationBlock !== null} onClick={() => { if (selectedCandidate) createRoi(selectedCandidate) }}>정밀해석 준비</Button><HelpTooltip label="정밀해석 준비 도움말">ROI는 검출 영역에 좌우·상하 30 mm 여유를 두고 저장된 경로를 포함합니다. CAD 전체를 추적하고 ROI로 발광면을 절단합니다. 총광속은 남은 발광면적에 비례해 해석 시 계산합니다. Receiver는 선택 후보의 같은 검사 각도에서 검출된 모든 관찰 셀을 감싸고 사방에 5 mm 여유를 두며, 수광면 전체 범위의 CAD에서 1 mm 띄워 생성합니다. Emitter의 Target Aim과 Receiver 크기는 정밀해석에서 편집할 수 있습니다.</HelpTooltip></div>
+            <div className="flex items-center gap-1"><Button className="flex-1" size="sm" disabled={precisionPreparationBlock !== null}
+              onClick={() => {
+                if (!selectedCandidate) return
+                const index = (candidateIndices.get(selectedCandidate.id) ?? 0) + 1
+                setPrecisionDraft({ caseId: activeCadCaseId, candidate: selectedCandidate, receiver: buildPrecisionReceiver(selectedCandidate, index) })
+              }}>정밀해석 준비</Button><HelpTooltip label="정밀해석 준비 도움말">ROI는 검출 영역에 좌우·상하 30 mm 여유를 두고 저장된 경로를 포함합니다. CAD 전체를 추적하고 ROI로 발광면을 절단합니다. 총광속은 남은 발광면적에 비례해 계산합니다. 자동 Receiver는 관찰 셀을 감싸고 사방에 5 mm 여유를 둡니다. Target Aim을 사용하면 기존 광원을 복제하고 선택한 Surface로 발사합니다.</HelpTooltip></div>
             <Button size="sm" variant="outline" disabled={!selectedCandidate?.observerEvidence || comparisonCaseCount < 2 || isRunning || !samePreviewSignature(runSignature, previewInputSignature)} onClick={() => setCaseComparison(true)}>Case 비교</Button>
             {selectedCandidate?.observerEvidence && selectedCandidate.representativePath && <div className="col-span-2 flex items-center gap-2 text-xs">
               <label className="flex items-center gap-1"><input type="checkbox" checked={pathGuidance} disabled={previewInputsChanged || isRunning} onChange={event => setPathGuidance(event.currentTarget.checked)} />경로 유도</label>

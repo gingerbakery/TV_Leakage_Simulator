@@ -12,7 +12,7 @@ type Point3 = [number, number, number]
 
 const intersectionEpsilon = 1e-9
 
-function clipPolygonAtAxis(
+export function clipPolygonAtAxis(
   points: Point3[],
   axis: 0 | 1 | 2,
   boundary: number,
